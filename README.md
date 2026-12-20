@@ -6,7 +6,7 @@ Sin Netlify Functions. Todo gratuito. Tiempo estimado: 15 minutos.
 ## PASO 1: Limpiar y reconfigurar Supabase
 
 1. Ve a Supabase > SQL Editor
-2. Ejecuta TODO el contenido de `supabase-schema.sql`
+2. Ejecuta TODO el contenido de `sql/esquema_actual.sql`
 
 ## PASO 2: Crear usuario administrador en Supabase
 
@@ -26,7 +26,7 @@ IMPORTANTE: Anota bien el correo y contrasena, los necesitas para entrar al pane
    - public/index.html
    - public/admin.html
    - netlify.toml
-   - supabase-schema.sql
+   - carpeta sql/
    - README.md
 
 NO necesitas la carpeta netlify/functions ni package.json en esta version.

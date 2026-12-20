@@ -1,0 +1,202 @@
+const { test, expect, ADMIN, PNG } = require('./supabase-simulado');
+
+// 20:55 en Guatemala = 02:55 del dia siguiente en UTC: la hora en que fallaba la fecha
+const HOY = '2026-12-19';
+const AHORA = '2026-12-20T02:55:00Z';
+
+async function entrar(page, seccion) {
+  await page.clock.setFixedTime(new Date(AHORA));
+  await page.goto('/admin.html');
+  await page.locator('#emailInput').fill(ADMIN.correo);
+  await page.locator('#passwordInput').fill(ADMIN.clave);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await page.locator('.home-card', { has: page.locator('.home-card-title', { hasText: new RegExp('^' + seccion + '$') }) }).click();
+}
+const tarjeta = (page, codigo) => page.locator('.admin-card', { hasText: 'Cod: ' + codigo });
+const venta = (page, codigo) => page.locator('#ventasList .compras-card', { hasText: 'Cod: ' + codigo });
+const boton = (page, modal, texto) => page.locator(modal).getByRole('button', { name: texto });
+
+async function vender(page, codigo) {
+  await tarjeta(page, codigo).getByRole('button', { name: 'Vendido' }).click();
+  await expect(page.locator('#ventaModal')).toHaveClass(/open/);
+}
+async function editarVenta(page, codigo) {
+  await venta(page, codigo).locator('.compras-card-head').click();
+  await venta(page, codigo).getByRole('button', { name: 'Editar' }).click();
+  await expect(page.locator('#ventaModal')).toHaveClass(/open/);
+}
+
+test('inicio de sesion: rechaza clave incorrecta y acepta la correcta', async ({ page }) => {
+  await page.goto('/admin.html');
+  await page.locator('#emailInput').fill(ADMIN.correo);
+  await page.locator('#passwordInput').fill('incorrecta');
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.locator('#loginError')).toBeVisible();
+  await page.locator('#passwordInput').fill(ADMIN.clave);
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.locator('#loginScreen')).toBeHidden();
+  await expect(page.locator('.home-card')).toHaveCount(8);
+});
+
+test('venta con cliente nuevo, comision cambiada a mano, abono y fecha local', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'D1');
+  await expect(page.locator('#vtFecha')).toHaveValue(HOY);
+  await expect(page.locator('#vtGananciaVendedor')).toBeHidden();
+
+  await page.locator('#vtClienteId').selectOption('__nuevo__');
+  await page.locator('#vtCliente').fill('Clienta Nueva');
+  await page.locator('#vtVendedorId').selectOption({ label: 'Ana' });
+  await expect(page.locator('#vtGananciaVendedor')).toHaveValue('120'); // monto fijo de la configuracion
+  await page.locator('#vtGananciaVendedor').fill('130');
+  await page.locator('#vtAbonoInicial').fill('150');
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ cliente_nombre: 'Clienta Nueva', vendedora: 'Ana', ganancia_vendedor: 130, ganancia_mia: 100, monto_total: 400, fecha_venta: HOY });
+  expect(db.ultima('abonos', 'POST')).toMatchObject({ monto: 150, fecha: HOY });
+  expect(db.t.productos.find(p => p.codigo === 'D1').existencias).toBe(1);
+});
+
+test('producto de Compras sugiere su comision y la ultima unidad sale del catalogo', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'C1');
+  await page.locator('#vtClienteId').selectOption({ label: 'Cliente Uno (5555)' });
+  await page.locator('#vtVendedorId').selectOption({ label: 'Ana' });
+  await expect(page.locator('#vtGananciaVendedor')).toHaveValue('90'); // 590 - 500
+  await page.locator('#vtMontoTotal').fill('500');
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(tarjeta(page, 'C1')).toHaveCount(0);
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ ganancia_vendedor: 90, propietario: 'Miriam' });
+  expect(db.t.productos.some(p => p.codigo === 'C1')).toBe(false);
+});
+
+test('venta sin vendedora guarda comision 0', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'D1');
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ ganancia_vendedor: 0, vendedor_id: null, vendedora: '' });
+});
+
+test('no deja guardar una comision vacia, negativa o mayor al monto', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'D1');
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await page.locator('#vtVendedorId').selectOption({ label: 'Ana' });
+  for (const malo of ['', '-5', '401']) {
+    await page.locator('#vtGananciaVendedor').fill(malo);
+    await boton(page, '#ventaModal', 'Registrar venta').click();
+    await expect(page.locator('#toast')).toContainText('comision');
+  }
+  expect(db.ultima('ventas', 'POST')).toBeUndefined();
+  await page.locator('#vtGananciaVendedor').fill('0'); // cero a proposito si se permite
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'POST').ganancia_vendedor).toBe(0);
+});
+
+test('venta antigua en Q0: corregir, cobrar, pagar comision y quedar bloqueada', async ({ page, db }) => {
+  await entrar(page, 'Cobros');
+  await editarVenta(page, 'EN-CERO');
+  await expect(page.locator('#vtGananciaVendedor')).toHaveValue('0');
+  await expect(page.locator('#vtComisionHint')).toContainText('Sugerida: Q120.00');
+  await page.locator('#vtGananciaVendedor').fill('100');
+  await boton(page, '#ventaModal', 'Guardar cambios').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'PATCH').ganancia_vendedor).toBe(100);
+
+  const fila = venta(page, 'EN-CERO');
+  await fila.locator('.compras-card-head').click();
+  await expect(fila.locator('input[type=date]')).toHaveValue(HOY);
+  await fila.locator('input[type=number]').fill('400');
+  await fila.getByRole('button', { name: 'Abono' }).click();
+  await expect(fila.locator('.estado-badge').first()).toHaveText('Pagado');
+
+  await page.locator('.tab', { hasText: 'Comisiones' }).click();
+  const ana = page.locator('#comisionesList .compras-card', { hasText: 'Ana' });
+  await ana.locator('.compras-card-head').click();
+  await ana.getByRole('button', { name: 'Pagar' }).click();
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#statComisionPagada')).toHaveText('Q100');
+  expect(db.ultima('ventas', 'PATCH')).toEqual({ comision_pagada: true, comision_pagada_fecha: HOY });
+
+  await page.locator('.tab', { hasText: 'Cobros' }).click();
+  await editarVenta(page, 'EN-CERO');
+  await expect(page.locator('#vtGananciaVendedor')).toBeDisabled();
+  await expect(page.locator('#vtVendedorId')).toBeDisabled();
+});
+
+test('editar la venta de una vendedora inactiva conserva su nombre', async ({ page, db }) => {
+  await entrar(page, 'Cobros');
+  await editarVenta(page, 'INACTIVA');
+  await expect(page.locator('#vtVendedorId option:checked')).toHaveText('Bea (inactiva)');
+  await page.locator('#vtNotas').fill('nota');
+  await boton(page, '#ventaModal', 'Guardar cambios').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.t.ventas.find(v => v.codigo === 'INACTIVA')).toMatchObject({ vendedora: 'Bea', ganancia_vendedor: 70, notas: 'nota' });
+});
+
+test('crear producto con foto', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await page.locator('#headerAddBtn').click();
+  await page.locator('#fSeccion').selectOption('dama');
+  await page.locator('#fMarca').selectOption('Nike');
+  await page.locator('#fCodigo').fill('NUEVO1');
+  await page.locator('#fPrecioInterno').fill('550');
+  await page.locator('#imgInput').setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('#imgPreviews img')).toHaveCount(1);
+  await boton(page, '#productModal', 'Guardar').click();
+  await expect(tarjeta(page, 'NUEVO1')).toBeVisible();
+  expect(db.archivos).toHaveLength(1);
+  const p = db.ultima('productos', 'POST');
+  expect(p).toMatchObject({ codigo: 'NUEVO1', marca: 'Nike', precio_interno: 550, disponible: true });
+  expect(p.imagenes[0]).toContain('/imagenes-productos/' + db.archivos[0]);
+});
+
+test('compras: caja con fecha local y calculo de precios', async ({ page, db }) => {
+  await entrar(page, 'Compras');
+  await page.getByRole('button', { name: 'Nueva caja' }).click();
+  await expect(page.locator('#cajaFecha')).toHaveValue(HOY);
+  await page.locator('#cajaNombre').fill('Caja 2');
+  await boton(page, '#cajaModal', 'Guardar caja').click();
+  await expect(page.locator('#cajasList')).toContainText('Caja 2');
+
+  const caja = page.locator('#cajasList > .compras-card', { hasText: 'Caja 1' });
+  await caja.getByRole('button', { name: 'Ver facturas' }).click();
+  await caja.locator('.factura-card').getByRole('button', { name: 'Producto', exact: true }).click();
+  await page.locator('#cpCodigo').fill('ZZ9');
+  await page.locator('#cpPrecio').fill('50');
+  // 50 x 7.92 + flete 138.60 = 534.60 | +40% = 748 | +120 = 868
+  await expect(page.locator('#cpCostoQ')).toHaveText('Q534.60');
+  await expect(page.locator('#cpPrecioVenta')).toHaveText('Q748');
+  await expect(page.locator('#cpPrecioVendedor')).toHaveText('Q868');
+  await boton(page, '#compraProductoModal', 'Guardar producto').click();
+  await expect(page.locator('#compraProductoModal')).not.toHaveClass(/open/);
+  expect(db.ultima('factura_productos', 'POST')).toMatchObject({ codigo: 'ZZ9', costo_quetzales: 534.6 });
+  expect(db.ultima('productos', 'POST')).toMatchObject({ codigo: 'ZZ9', disponible: false, pendiente_llegada: true });
+});
+
+test('crear vendedora y que pueda entrar al portal', async ({ page }) => {
+  await entrar(page, 'Vendedoras');
+  await page.getByRole('button', { name: 'Nuevo vendedor' }).click();
+  await page.locator('#vdNombre').fill('Carla');
+  await page.locator('#vdUsuario').fill('carla');
+  await page.locator('#vdPin').fill('4321');
+  await boton(page, '#vendedorModal', 'Guardar vendedor').click();
+  await expect(page.locator('#vendedoresList')).toContainText('Carla');
+  await page.goto('/vendedor.html');
+  await page.locator('#loginUsuario').fill('carla');
+  await page.locator('#loginPin').fill('4321');
+  await page.getByRole('button', { name: 'Ingresar' }).click();
+  await expect(page.locator('#welcomeMsg')).toContainText('Carla');
+});
+
+test('guardar la configuracion del negocio', async ({ page, db }) => {
+  await entrar(page, 'Configuracion');
+  await page.locator('#cfgNombre').fill('Otro Nombre');
+  await page.getByRole('button', { name: 'Guardar configuracion' }).click();
+  await expect(page.locator('#toast')).toContainText('Configuracion guardada');
+  expect(db.t.config.find(c => c.clave === 'nombre').valor).toBe('Otro Nombre');
+});

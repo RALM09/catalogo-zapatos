@@ -1,2 +1,10 @@
 # Local Netlify folder
 .netlify
+
+# Pruebas (Playwright)
+tests/node_modules
+tests/test-results
+tests/playwright-report
+
+# Facturas, correos y Excel con datos del negocio
+recursos/

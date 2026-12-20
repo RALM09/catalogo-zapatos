@@ -187,6 +187,10 @@
 var SUPABASE_URL='https://qsrnvaxoogtvxkkfgxmi.supabase.co';
 var SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFzcm52YXhvb2d0dnhra2ZneG1pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5MTk4NjUsImV4cCI6MjA5NjQ5NTg2NX0.0CUHnoTPu41GjTU_Epd_g3Jmun4lXMHoWn_HqirROPA';
 var db=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+// Columnas que el publico (rol anon) puede leer de productos. NUNCA usar select('*') aqui:
+// costos, ganancias, precio_interno y propietario no deben llegar al navegador.
+// Debe coincidir con el GRANT a anon en sql/ (script 03_seguridad_catalogo_publico)
+var COLUMNAS_PUBLICAS='id,seccion,marca,talla,codigo,descripcion,genero,precio,imagenes,disponible,created_at';
 
 var allProducts=[], secciones=[], marcas=[], nombreNegocio='Catalogo';
 var activeSection='all', activeMarca='all', activeGenero='all', searchQuery='';
@@ -246,7 +250,11 @@ function buildMarcaFilters(){
   var b=mkBtn('Todas las Marcas', activeMarca==='all');
   b.onclick=function(){ setMarca('all'); };
   mf.appendChild(b);
-  marcas.forEach(function(m){
+  // Primero las marcas de config (en su orden) y luego, en orden alfabetico, las que tengan
+  // los productos pero falten en config: asi ninguna marca con productos queda sin filtro.
+  var extras=[];
+  rel.forEach(function(p){ if(p.marca && marcas.indexOf(p.marca)<0 && extras.indexOf(p.marca)<0) extras.push(p.marca); });
+  marcas.concat(extras.sort()).forEach(function(m){
     var cnt=rel.filter(function(p){return p.marca===m;}).length;
     if(!cnt) return;
     var btn=mkBtn(m, activeMarca===m);
@@ -458,7 +466,7 @@ async function init(){
   }
   if(!secciones.length) secciones=[{id:'dama',label:'Dama'},{id:'caballero',label:'Caballero'},{id:'perfumes',label:'Perfumes'},{id:'otras',label:'Otras Marcas'},{id:'ofertas',label:'Ofertas'}];
   if(!marcas.length) marcas=['Puma','Adidas','Nike','New Balance'];
-  var r=await db.from('productos').select('*').eq('disponible',true).order('created_at',{ascending:false});
+  var r=await db.from('productos').select(COLUMNAS_PUBLICAS).eq('disponible',true).order('created_at',{ascending:false});
   document.getElementById('loadingMsg').style.display='none';
   var loader=document.getElementById('pageLoader');
   loader.classList.add('hidden');

@@ -1,0 +1,13 @@
+{
+  "name": "pruebas-catalogo",
+  "private": true,
+  "description": "Pruebas con Playwright. Aparte de la raiz a proposito: un package.json en la raiz haria que Netlify instale dependencias en cada deploy.",
+  "scripts": {
+    "test": "playwright test",
+    "ver": "playwright test --headed --workers=1",
+    "reporte": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}
