@@ -142,6 +142,64 @@ test('catalogo: vista previa al compartir, zoom permitido y busqueda de 16px', a
   expect(await page.locator('#searchInput').evaluate(e => getComputedStyle(e).fontSize)).toBe('16px');
 });
 
+// Productos con tallas escritas de distintas formas, como estan en la base real
+function tallasVarias(db) {
+  const base = db.t.productos[1];
+  [['T1', 'dama', 'Adidas', '36 1/2', '650'], ['T2', 'dama', 'Puma', '36.5', 'Q. 400.00'], ['T3', 'dama', 'Puma', '40 y 41', '1150'],
+   ['T4', 'dama', 'Puma', 'M', '300'], ['T5', 'caballero', 'Nike', 'UNISEX 37', ''], ['T6', 'otras', '', '40 - Sin Caja', '500']]
+    .forEach(([codigo, seccion, marca, talla, precio], i) => db.t.productos.push({ ...base, id: '00000000-0000-4000-8000-0000000001' + i + '0',
+      codigo, seccion, marca, talla, precio, descripcion: 'Producto ' + codigo, created_at: '2026-12-1' + (i + 1) + 'T12:00:00Z' }));
+}
+const tallas = page => page.locator('#tallaFilters .filter-btn');
+const codigos = async page => (await page.locator('.card-codigo').allTextContents()).map(c => c.replace('Cod: ', ''));
+
+test('catalogo: filtro por talla', async ({ page, db }) => {
+  tallasVarias(db);
+  await page.goto('/');
+  await expect(page.locator('.product-card')).toHaveCount(9);
+  await abrirFiltros(page);
+  // "36 1/2" y "36.5" son la misma; "40 y 41" cuenta en las dos; "UNISEX 37" y "40 - Sin Caja" cuentan; "100ml" no
+  await expect(tallas(page)).toHaveText(['Todas las tallas', '36.5 (2)', '37 (2)', '40 (2)', '41 (2)', 'M (1)']);
+
+  await page.locator('#sectionFilters .filter-btn', { hasText: 'Dama' }).click();
+  await abrirFiltros(page);
+  await expect(tallas(page)).toHaveText(['Todas las tallas', '36.5 (2)', '37 (1)', '40 (1)', '41 (1)', 'M (1)']);
+  await tallas(page).filter({ hasText: '36.5' }).click();
+  await expect(page.locator('.product-card')).toHaveCount(2);
+  expect((await codigos(page)).sort()).toEqual(['T1', 'T2']);
+  await expect(page.locator('#filterToggleBtn')).toHaveClass(/has-filter/);
+
+  await abrirFiltros(page); // talla y marca juntas: las tallas se ajustan a la marca
+  await marcas(page).filter({ hasText: 'Adidas' }).click();
+  await abrirFiltros(page);
+  await expect(tallas(page)).toHaveText(['Todas las tallas', '36.5 (1)']);
+  expect(await codigos(page)).toEqual(['T1']);
+
+  await page.locator('#sectionFilters .filter-btn', { hasText: 'Perfumes' }).click(); // en Perfumes no hay tallas
+  await abrirFiltros(page);
+  await expect(page.locator('#tallaFilters')).toBeHidden();
+  await page.locator('#sectionFilters .filter-btn', { hasText: 'Todos' }).click(); // al cambiar de seccion vuelve a Todas
+  await abrirFiltros(page);
+  await expect(tallas(page).first()).toHaveClass(/active/);
+  await expect(page.locator('.product-card')).toHaveCount(9);
+});
+
+test('catalogo: ordenar por precio', async ({ page, db }) => {
+  tallasVarias(db);
+  await page.goto('/');
+  await expect(page.locator('.product-card')).toHaveCount(9);
+  expect(await codigos(page)).toEqual(['T6', 'T5', 'T4', 'T3', 'T2', 'T1', 'P1', 'C1', 'D1']); // mas recientes
+  await page.locator('#ordenSelect').selectOption('menor');
+  // "Q. 400.00" se lee como 400; los sin precio (T5, P1, D1) al final, del mas reciente al mas viejo
+  expect(await codigos(page)).toEqual(['T4', 'C1', 'T2', 'T6', 'T1', 'T3', 'T5', 'P1', 'D1']);
+  await page.locator('#ordenSelect').selectOption('mayor');
+  expect(await codigos(page)).toEqual(['T3', 'T1', 'T6', 'T2', 'C1', 'T4', 'T5', 'P1', 'D1']);
+  await page.locator('#searchInput').fill('producto'); // junto con la busqueda
+  expect(await codigos(page)).toEqual(['T3', 'T1', 'T6', 'T2', 'T4', 'T5']);
+  await page.locator('#ordenSelect').selectOption('recientes');
+  expect(await codigos(page)).toEqual(['T6', 'T5', 'T4', 'T3', 'T2', 'T1']);
+});
+
 test('portal de vendedoras: PIN incorrecto, vendedora inactiva y acceso correcto', async ({ page, db }) => {
   await page.goto('/vendedor.html');
   for (const [usuario, pin] of [['ana', '0000'], ['bea', '1111']]) { // bea esta inactiva

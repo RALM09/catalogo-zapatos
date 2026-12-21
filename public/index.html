@@ -44,14 +44,19 @@
 
   /* COLLAPSIBLE FILTERS */
   .filters-collapse { overflow:hidden; max-height:0; transition:max-height 0.35s ease; }
-  .filters-collapse.open { max-height:200px; }
+  .filters-collapse.open { max-height:340px; }
   .filters-inner { padding:0 10px 12px; display:flex; flex-direction:column; gap:8px; }
   .filter-row { display:flex; gap:6px; flex-wrap:wrap; }
   .filter-btn { padding:6px 13px; border-radius:50px; border:2px solid #e0d5f5; background:white; color:#2d1b4e; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.76rem; cursor:pointer; transition:all 0.2s; white-space:nowrap; }
   .filter-btn:active { transform:scale(0.96); }
   .filter-btn.active { background:linear-gradient(135deg,var(--theme-from),var(--theme-to)); border-color:transparent; color:white; }
   .filter-btn .count { font-size:0.68rem; opacity:0.75; margin-left:2px; }
-  .stats-bar { padding:6px 14px 8px; color:var(--theme-from); font-weight:700; font-size:0.8rem; text-align:center; transition:color 0.4s; }
+  .stats-bar { padding:4px 12px 8px; color:var(--theme-from); font-weight:700; font-size:0.82rem; transition:color 0.4s; display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; }
+  /* 16px: con menos, el iPhone acerca la pantalla al abrir la lista */
+  .orden-select { font-family:'Nunito',sans-serif; font-weight:700; font-size:16px; color:#2d1b4e; background:white; border:2px solid #e0d5f5; border-radius:50px; padding:3px 10px; cursor:pointer; outline:none; max-width:100%; }
+  .orden-select:focus { border-color:var(--theme-from); }
+  /* En el celular las tallas se deslizan de lado para que Filtros no crezca hacia abajo */
+  @media(max-width:767px){ #tallaFilters { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding-bottom:2px; } #tallaFilters::-webkit-scrollbar { display:none; } #tallaFilters .filter-btn { flex-shrink:0; } }
 
   /* GRID */
   .products-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; padding:8px; max-width:1400px; margin:0 auto; }
@@ -169,9 +174,16 @@
       <div class="filter-row" id="sectionFilters"></div>
       <div class="filter-row" id="marcaFilters"></div>
       <div class="filter-row" id="generoFilters" style="display:none"></div>
+      <div class="filter-row" id="tallaFilters" style="display:none"></div>
     </div>
   </div>
-  <div class="stats-bar" id="statsBar"></div>
+  <div class="stats-bar"><span id="statsBar"></span>
+    <select class="orden-select" id="ordenSelect" aria-label="Ordenar productos">
+      <option value="recientes">Más recientes</option>
+      <option value="menor">Precio: menor a mayor</option>
+      <option value="mayor">Precio: mayor a menor</option>
+    </select>
+  </div>
 </div>
 
 <div class="products-grid" id="productsGrid">
@@ -219,7 +231,7 @@ var db=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 var COLUMNAS_PUBLICAS='id,seccion,marca,talla,codigo,descripcion,genero,precio,imagenes,disponible,created_at';
 
 var allProducts=[], secciones=[], marcas=[], nombreNegocio='Catalogo';
-var activeSection='all', activeMarca='all', activeGenero='all', searchQuery='';
+var activeSection='all', activeMarca='all', activeGenero='all', activeTalla='all', orden='recientes', searchQuery='';
 var currentCarouselIdx=0, currentImgs=[], currentProduct=null;
 var filtersOpen=false;
 
@@ -249,6 +261,7 @@ function buildFilters(){
   buildSectionFilters();
   buildMarcaFilters();
   buildGeneroFilters();
+  buildTallaFilters();
 }
 
 function buildSectionFilters(){
@@ -301,6 +314,49 @@ function buildGeneroFilters(){
   });
 }
 
+// Tallas que entiende el filtro, sin cambiar lo escrito en el producto: "36 1/2" y "36.5" son
+// la misma; "40 y 41" cuenta en las dos; "UNISEX 37" o "40 - Sin Caja" cuentan como 37 y 40.
+// Lo que no es talla ("50ml") no sale como opcion
+var TALLAS_ROPA=['XXS','XS','S','M','L','XL','XXL','XXXL'];
+function tallasDe(p){
+  var s=String(p.talla||'').toUpperCase(), r=[], m;
+  if(/\d\s*(ML|OZ)\b/.test(s)) return r;
+  var re=/(^|[^\d.,])(\d{2})(\s*1\/2|\s*½|[.,]5)?(?!\d)/g;
+  while((m=re.exec(s))){ var t=m[2]+(m[3]?'.5':''); if(r.indexOf(t)<0) r.push(t); }
+  s.split(/[^A-Z]+/).forEach(function(w){ if(TALLAS_ROPA.indexOf(w)>=0 && r.indexOf(w)<0) r.push(w); });
+  return r;
+}
+function ordenTalla(a,b){
+  var na=/^\d/.test(a), nb=/^\d/.test(b);
+  if(na&&nb) return parseFloat(a)-parseFloat(b);
+  if(na!==nb) return na?-1:1;
+  return TALLAS_ROPA.indexOf(a)-TALLAS_ROPA.indexOf(b);
+}
+// Solo las tallas de la seccion y marca elegidas; en Perfumes no hay (ahi esta el filtro de genero)
+function buildTallaFilters(){
+  var tf=document.getElementById('tallaFilters');
+  var rel=allProducts.filter(function(p){ return (activeSection==='all'||p.seccion===activeSection) && (activeMarca==='all'||p.marca===activeMarca); });
+  var cuenta={};
+  rel.forEach(function(p){ tallasDe(p).forEach(function(t){ cuenta[t]=(cuenta[t]||0)+1; }); });
+  var tallas=Object.keys(cuenta).sort(ordenTalla);
+  if(activeTalla!=='all' && !cuenta[activeTalla]) activeTalla='all';
+  tf.innerHTML='';
+  if(activeSection==='perfumes' || !tallas.length){ tf.style.display='none'; return; }
+  tf.style.display='flex';
+  var b=mkBtn('Todas las tallas', activeTalla==='all');
+  b.onclick=function(){ setTalla('all'); };
+  tf.appendChild(b);
+  tallas.forEach(function(t){
+    var btn=mkBtn(t+' <span class="count">('+cuenta[t]+')</span>', activeTalla===t);
+    btn.onclick=(function(tv){return function(){setTalla(tv);};})(t);
+    tf.appendChild(btn);
+  });
+}
+
+function marcarFiltroActivo(){
+  document.getElementById('filterToggleBtn').classList.toggle('has-filter', activeSection!=='all'||activeMarca!=='all'||activeGenero!=='all'||activeTalla!=='all');
+}
+
 function mkBtn(html,active){
   var b=document.createElement('button');
   b.className='filter-btn'+(active?' active':'');
@@ -308,19 +364,20 @@ function mkBtn(html,active){
 }
 
 function setSection(sec){
-  activeSection=sec; activeMarca='all'; activeGenero='all';
+  activeSection=sec; activeMarca='all'; activeGenero='all'; activeTalla='all';
   applyTheme(sec);
   buildFilters();
   if(window.innerWidth<768 && filtersOpen) toggleFilters();
-  document.getElementById('filterToggleBtn').classList.toggle('has-filter', sec!=='all');
+  marcarFiltroActivo();
   renderCards();
 }
 
 function setMarca(m){
   activeMarca=m;
   buildMarcaFilters();
+  buildTallaFilters(); // las tallas dependen de la marca
   if(window.innerWidth<768 && filtersOpen) toggleFilters();
-  document.getElementById('filterToggleBtn').classList.toggle('has-filter', activeSection!=='all'||m!=='all');
+  marcarFiltroActivo();
   renderCards();
 }
 
@@ -328,6 +385,15 @@ function setGenero(g){
   activeGenero=g;
   buildGeneroFilters();
   if(window.innerWidth<768 && filtersOpen) toggleFilters();
+  marcarFiltroActivo();
+  renderCards();
+}
+
+function setTalla(t){
+  activeTalla=t;
+  buildTallaFilters();
+  if(window.innerWidth<768 && filtersOpen) toggleFilters();
+  marcarFiltroActivo();
   renderCards();
 }
 
@@ -339,6 +405,11 @@ function precioQ(s){
   var n=parseFloat(m[1].replace(/,/g,''));
   return 'Q'+(n%1?n.toFixed(2):String(n)).replace(/\B(?=(\d{3})+(?!\d))/g,',')+m[2];
 }
+// El numero del precio para ordenar ("Q. 400.00" y "400" son 400); sin precio = null
+function precioNumero(p){
+  var m=String(p.precio||'').trim().replace(/^q\.?\s*/i,'').match(/^\d[\d,]*(?:\.\d*)?/);
+  return m?parseFloat(m[0].replace(/,/g,'')):null;
+}
 function sinTildes(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
 
 // ── RENDER ────────────────────────────────────────────────────────────────
@@ -346,13 +417,22 @@ function renderCards(){
   var grid=document.getElementById('productsGrid');
   grid.querySelectorAll('.product-card').forEach(function(c){c.remove();});
   var palabras=sinTildes(searchQuery.trim()).split(/\s+/).filter(Boolean), visible=0;
-  allProducts.forEach(function(p){
-    if(activeSection!=='all' && p.seccion!==activeSection) return;
-    if(activeMarca!=='all' && p.marca!==activeMarca) return;
-    if(activeGenero!=='all' && p.seccion==='perfumes' && (p.genero||p.marca)!==activeGenero) return;
+  var lista=allProducts.filter(function(p){
+    if(activeSection!=='all' && p.seccion!==activeSection) return false;
+    if(activeMarca!=='all' && p.marca!==activeMarca) return false;
+    if(activeGenero!=='all' && p.seccion==='perfumes' && (p.genero||p.marca)!==activeGenero) return false;
+    if(activeTalla!=='all' && tallasDe(p).indexOf(activeTalla)<0) return false;
     // Busca en nombre, marca, codigo, talla y genero; con varias palabras ("dolce 100") deben estar todas
     var texto=sinTildes([p.descripcion,p.marca,p.codigo,p.talla,p.genero,p.genero==='Dama'?'Mujer':p.genero==='Caballero'?'Hombre':''].join(' '));
-    if(!palabras.every(function(w){return texto.indexOf(w)>=0;})) return;
+    return palabras.every(function(w){return texto.indexOf(w)>=0;});
+  });
+  // Por precio: los que no tienen precio van al final; los de igual precio quedan del mas reciente al mas viejo
+  if(orden!=='recientes') lista.sort(function(a,b){
+    var x=precioNumero(a), y=precioNumero(b);
+    if(x===null||y===null) return (x===null)-(y===null);
+    return orden==='menor'?x-y:y-x;
+  });
+  lista.forEach(function(p){
     visible++;
     var card=buildCard(p);
     card.addEventListener('click',(function(prod){return function(){abrirProducto(prod);};})(p));
@@ -568,6 +648,7 @@ async function init(){
 }
 
 document.getElementById('searchInput').addEventListener('input',function(e){searchQuery=e.target.value;renderCards();});
+document.getElementById('ordenSelect').addEventListener('change',function(e){orden=e.target.value;renderCards();});
 window.addEventListener('scroll',function(){document.getElementById('backTop').classList.toggle('visible',window.scrollY>400);});
 init();
 </script>

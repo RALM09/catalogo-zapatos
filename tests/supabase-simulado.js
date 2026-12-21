@@ -192,6 +192,12 @@ async function simular(context) {
       if (!(req.headers().prefer || '').includes('return=representation')) return responde(metodo === 'POST' ? 201 : 204);
     }
 
+    // order=col.desc,otra.asc como PostgREST (sin orden, las filas salen en el orden en que se crearon)
+    const orden = url.searchParams.get('order');
+    if (orden && metodo === 'GET') {
+      const claves = orden.split(',').map(o => { const [c, dir] = o.split('.'); return [c, dir === 'desc' ? -1 : 1]; });
+      filas = [...filas].sort((a, b) => { for (const [c, d] of claves) { if (a[c] < b[c]) return -d; if (a[c] > b[c]) return d; } return 0; });
+    }
     const limite = url.searchParams.get('limit');
     if (limite) filas = filas.slice(0, +limite);
     const salida = filas.map(f => select === '*' || select.includes('(') ? embeber(tabla, f) : Object.fromEntries(select.split(',').map(c => [c, f[c]])));
