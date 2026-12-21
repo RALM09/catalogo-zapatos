@@ -12,5 +12,3 @@
 1. Abrir el archivo de `pendientes/` con el número más bajo y copiarlo completo.
 2. Pegarlo en Supabase → SQL Editor y presionar **Run**.
 3. Comprobar que funcionó y mover el archivo a `aplicados/`.
-
-El script `03` va **después** de publicar el sitio: si se ejecuta antes, el catálogo en línea deja de cargar.

@@ -25,7 +25,7 @@ Personas del negocio: **Miriam** (administradora; saludo "Hola, Miriam" hardcode
 - **HTML + CSS + JS vanilla, un archivo autocontenido por página** (CSS en `<style>`, JS en `<script>` inline). Sin build, sin frameworks, sin linter. El único npm es el de `tests/` (Playwright). **No poner `package.json` en la raíz**: Netlify instalaría dependencias en cada deploy.
 - CDN: `@supabase/supabase-js@2` (jsdelivr), Google Fonts (Nunito; Pacifico para el título del catálogo), Tabler Icons webfont (solo admin).
 - **Backend: Supabase** (Postgres + Auth + Storage), proyecto `qsrnvaxoogtvxkkfgxmi`. `SUPABASE_URL` y `SUPABASE_ANON_KEY` están duplicados al inicio del `<script>` de cada HTML. El cliente siempre se llama `db`.
-- **Hosting: Netlify**. `netlify.toml` → publish `public/`, sin build command, **sin Functions**. Deploy automático desde GitHub `RALM09/catalogo-zapatos`, rama `main`. **Push a `main` = deploy a producción.**
+- **Hosting: Netlify** → https://collection-fe-and-style.netlify.app. `netlify.toml` → publish `public/`, sin build command, **sin Functions**. Deploy automático desde GitHub `RALM09/catalogo-zapatos`, rama `main`. **Push a `main` = deploy a producción.**
 - Hubo Netlify Functions (`fetch-url`, `fetch-image`: proxies para importar imágenes por URL). Se eliminaron el 2026-12-19 por ser proxies abiertos sin uso; siguen en el historial de git.
 - **Correr local** (no consume créditos de Netlify): `python -m http.server 8080 --bind 127.0.0.1 --directory public` → http://127.0.0.1:8080 (`/`, `/admin.html`, `/vendedor.html`). No hace falta `netlify dev` porque ya no hay Functions.
 - **Pruebas: Playwright** (pedido del usuario, 2026-12-19), en `tests/`. `cd tests && npm install` la primera vez (con `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`: usa el Chrome instalado) y luego `npx playwright test`; `npm run ver` las muestra en pantalla.
@@ -44,11 +44,10 @@ public/vendedor.html     Portal de vendedoras        (~340 líneas)
 public/admin.html        Panel admin                 (~3950 líneas, ~210 KB) ← casi todo el trabajo ocurre aquí
 sql/esquema_actual.sql   ESQUEMA REAL leído de producción (tablas, RLS, permisos, RPC). Referencia, no ejecutar en producción
 sql/pendientes/          Scripts por ejecutar, numerados en orden. Al aplicarse y verificarse se mueven a sql/aplicados/
-  03_seguridad_catalogo_publico_DESPUES_DE_PUBLICAR.sql
-                                     Oculta columnas sensibles de productos a anon; SOLO después de publicar index.html
 sql/aplicados/           Historial de scripts ya ejecutados en producción
   01_seguridad_inmediata.sql         Permisos de anon (aplicado y verificado el 2026-12-19)
   02_fix_marcas_config.sql           Completó config.marcas (aplicado y verificado el 2026-12-19)
+  03_seguridad_catalogo_publico.sql  Costos ocultos al público (aplicado y verificado el 2026-12-20)
   04_caja_rapida.sql                 Tablas y RPC de "Subir una caja" (aplicado y verificado el 2026-12-20)
 sql/antiguos/            Scripts de la primera versión, DESACTUALIZADOS (no ejecutar)
 sql/LEEME.md             Guía de la carpeta para el usuario
@@ -79,8 +78,12 @@ README.md                Guía de instalación v2 (DESACTUALIZADA)
 Wizard a pantalla completa (`#crPantalla`), sin costo y todo en el navegador: caja → compras → revisar producto por producto → guardar todo. Los productos se pueden ver por compra (`crFiltroCompra`).
 - Compras: correo `.eml` de Adidas (`crLeerAdidas`) o `.json` con `formato:"compra-caja"`. **Los tickets en papel los lee Claude Code** y entrega ese `.json` (ejemplos en `recursos/caja-nueva/listos/`); lo deducido de abreviaturas va en `dudas`.
 - Borrador en `importaciones.datos` con control de `version` (dos dispositivos no se pisan). `productos_memoria` llena los códigos ya confirmados. El guardado es una sola transacción: RPC `guardar_caja_importada`.
-- Fotos por código: Puma y New Balance (Puma responde 404 **con** imagen de relleno: revisar el estado HTTP). Adidas solo trae 1, en el correo. Cada producto guarda su propia copia.
+- Fotos por código: Puma y New Balance (Puma responde 404 **con** imagen de relleno: revisar el estado HTTP). Adidas solo trae 1, en el correo.
+- Más fotos de Adidas: su sitio bloquea consultas automáticas y cada foto tiene una clave única (no se deducen vistas). Claude Code las junta desde el Chrome del usuario (buscador `adidas.com/us/search?q=CODIGO`, o la ruta `/us/<nombre-del-archivo-en-minusculas>/CODIGO.html` si la búsqueda no lleva al producto) y entrega un `.json` `formato:"fotos-caja"` (`{fotos:{CODIGO:[enlaces]}}`, ej. `recursos/caja-nueva/listos/5-fotos-adidas.json`) que se sube en el paso 2: `crAgregarFotos` solo suma opciones, sin repetir (`crFotoClave` compara la clave de Adidas) ni tocar las elegidas. Cada producto guarda su propia copia.
 - Tallas US en amarillo hasta confirmar; la confirmada se propone a los de igual marca, sección y talla US. Sin foto = se guarda oculto.
+- Productos agregados a mano (`manual`): botón Eliminar en vez de "No llegó" (`crEliminarProducto`, borra también sus fotos). Los del ticket no se eliminan. Un pendiente bloquea "Guardar todo".
+- Fotos: las subidas por ella se borran del Storage (con confirmación); las de la tienda solo se ocultan (`ocultas`) y se pueden volver a mostrar.
+- "Ya tenemos la caja" apagado = todo se guarda como pendiente de llegada (sirve para revisar antes de mostrar). Después, en Compras, la caja tiene **"Publicar toda la caja"** (`publicarCaja`): publica los que tienen foto y deja como borrador los sin foto. Solo toca productos ligados a la caja por `factura_productos.producto_id` que sigan con `pendiente_llegada`.
 - `formulaPrecios()` es la única fórmula de costos: la comparten este módulo y `calcularCosto()`.
 - Los textos de correos/archivos son ajenos: limpiar con `crTexto`/`crUrl` y pintar con `esc()`.
 
@@ -89,7 +92,7 @@ Menú principal `#homeScreen` (tarjetas → `goToTab(id)`) → barra de pestaña
 
 | Pestaña (`#tab-<id>`) | Qué hace | Se carga con |
 |---|---|---|
-| `productos` | CRUD catálogo, fotos/portada, publicar/ocultar, botón "Vendido" → modal venta | `loadAll()` al iniciar sesión |
+| `productos` | CRUD catálogo, fotos/portada, publicar/ocultar, botón "Vendido" → modal venta. Filtros (`filterProducts`): búsqueda sin tildes por nombre/código/marca/talla (varias palabras), sección, marca (`buildMarcaFilter`, misma regla que el catálogo + "Sin marca") y estado (publicados / pendientes de llegada / borradores y agotados) | `loadAll()` al iniciar sesión |
 | `mantenimiento` | Secciones y marcas (JSON en `config`) | — |
 | `configuracion` | nombre, subtitulo, footer_texto | — |
 | `compras` | Cajas → Facturas → Productos de factura; config de precios | `loadCompras()` |
@@ -125,7 +128,7 @@ Columnas que el código lee/escribe:
   - Si hay sesión de admin abierta en el navegador, `index.html` y `vendedor.html` consultan como `authenticated`, no como `anon` (misma sesión en localStorage): no quitarle permisos que esas páginas usan.
   - Portal de vendedoras → RPC `SECURITY DEFINER` (ignoran RLS y grants). `get_vendedor_productos` devuelve `precio_venta = COALESCE(precio_interno, precio_vendedor de la última compra)`.
   - `anon` (aplicado con `01_seguridad_inmediata.sql`): solo SELECT en `productos` y `config`; en `config` solo ve las claves `secciones, marcas, nombre, subtitulo, footer_texto, whatsapp`; no ejecuta `crear_vendedor` ni `actualizar_pin_vendedor`; nada en las demás tablas.
-  - **PENDIENTE (`03_seguridad_catalogo_publico`)**: hoy `anon` todavía puede leer todas las columnas de `productos`, incluidos costos. Tras aplicarlo solo lee de `productos` las 11 columnas de `COLUMNAS_PUBLICAS`; un `select('*')` falla con *permission denied*.
+  - `anon` en `productos` (aplicado con `03_seguridad_catalogo_publico.sql`): solo las 11 columnas de `COLUMNAS_PUBLICAS`; un `select('*')`, filtrar u ordenar por costo responde 401. Verificado en producción el 2026-12-20; el asesor de seguridad de Supabase queda sin avisos críticos.
 
 ---
 
@@ -187,11 +190,12 @@ Objetivo del usuario: dejar el Excel y centralizar todo en el sistema. No subir 
   finally { hideLoader(); }
   ```
 - Helpers del admin (usarlos, no reinventar):
-  `showToast(msg, 'success'|'error')`, `showLoader(msg)` / `hideLoader()`, `showConfirm(icono, titulo, msg, textoOk, callback)` (no usar `alert`/`confirm` nativos), `convertToJpeg(file)` (máx 1200 px, JPEG 0.88, fondo blanco), `openPhotoViewer(imgs, idx)`.
+  `showToast(msg, 'success'|'error')`, `showLoader(msg)` / `hideLoader()`, `showConfirm(icono, titulo, msg, textoOk, callback)` (no usar `alert`/`confirm` nativos), `convertToJpeg(file)` (máx 1200 px, JPEG 0.88, fondo blanco), `openPhotoViewer(imgs, idx, opciones)` (carrusel: flechas, deslizar, teclado; `opciones.miniaturas` y `opciones.accion = {texto(i), hacer(i)}` para un botón bajo la foto, como "Elegir esta foto" en Subir una caja; cerrar con `cerrarVisor()`).
 - **Modales**: `<div class="modal-overlay" id="xModal"><div class="modal-box" onclick="event.stopPropagation()">…`; abrir con `.classList.add('open')` + `document.body.style.overflow='hidden'`; cerrar y llamar `checkAndRestoreScroll()`. **Todo modal nuevo debe añadirse al array `modalIds` de `checkAndRestoreScroll()`.**
 - **Agregar una pestaña al admin** toca 5 lugares: tarjeta en `#homeScreen`, botón en `#tabsBar`, el array de orden dentro de `switchTab()` (debe coincidir con el orden de los botones), el `<div class="tab-content" id="tab-x">` y la llamada al loader en `switchTab()`.
 - Secciones de `config` pueden ser string u objeto: siempre `var id = typeof s==='object' ? s.id : s;` (ídem `label`).
 - UI **mobile-first** (modales tipo bottom-sheet en móvil; breakpoints 480 / 600 / 768 px). Paleta: degradado `#7b2ff7 → #f953c6`, texto `#2d1b4e`, bordes `#e0d5f5`, fondos `#f4eeff` / `#f0eaff`. Iconos: `<i class="ti ti-<nombre>" aria-hidden="true"></i>`.
+- Campos `type="number"`: un listener global de `wheel` les quita el foco para que la rueda del mouse no cambie el valor (no quitarlo).
 - Fecha de hoy: siempre `hoyLocal()`, nunca `toISOString()` (da la fecha UTC: en Guatemala, desde las 6 pm, ya es el día siguiente).
 - Montos: prefijo `Q` / `$`; `toFixed(2)` en detalle, `'Q' + Math.round(x).toLocaleString()` en tarjetas de stats.
 - Textos de UI y comentarios en español. El código viejo evita tildes ("Configuracion"); el nuevo las usa ("Código"): respetar lo que haya alrededor.
@@ -225,7 +229,6 @@ Objetivo del usuario: dejar el Excel y centralizar todo en el sistema. No subir 
 - Las fotos se suben con caché de 1 hora (`cacheControl` por defecto) aunque el nombre es único y nunca cambian.
 - `.sql` antiguos y `README.md` desactualizados (el README menciona `WA_NUMBER`, que ya no existe).
 - `removeSeccion` / `removeMarca` usan `confirm()` nativo en vez de `showConfirm` y dejan quitar marcas/secciones que tienen productos (probablemente así `config.marcas` quedó en `["Nike"]`, corregido el 2026-12-19; los selects de marca del admin solo ofrecen lo que esté en `config.marcas`).
-- `filtrarProductosCatalogo` busca `p.nombre`, que `productos` no tiene (inofensivo).
 - "Hola, Miriam" y los propietarios Miriam/Raul hardcodeados (HTML, selects, CHECK en BD).
 - Credenciales de Supabase y `THEMES` duplicados en los 3 HTML.
 

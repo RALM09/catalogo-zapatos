@@ -138,6 +138,58 @@ test('editar la venta de una vendedora inactiva conserva su nombre', async ({ pa
   expect(db.t.ventas.find(v => v.codigo === 'INACTIVA')).toMatchObject({ vendedora: 'Bea', ganancia_vendedor: 70, notas: 'nota' });
 });
 
+test('filtros de productos: marca, estado y búsqueda por nombre sin tildes', async ({ page, db }) => {
+  db.t.productos.push({ ...db.t.productos[2], id: '00000000-0000-4000-8000-0000000000f1', codigo: 'V1', marca: 'Versace', descripcion: 'Versace Eau Fraîche pour homme',
+    talla: '100ml', genero: 'Caballero', disponible: false, pendiente_llegada: true });
+  await entrar(page, 'Mis productos');
+  const cards = page.locator('#adminGrid .admin-card'), marca = page.locator('#filterMarca'), codigos = async () => (await cards.allInnerTexts()).map(x => x.match(/Cod: (\S+)/)[1]).sort();
+  await expect(cards).toHaveCount(5);
+  // Las de config en su orden (Nike, Adidas), luego las que faltan en config, y los que no tienen marca
+  await expect(marca.locator('option')).toHaveText(['Todas las marcas', 'Nike (1)', 'Adidas (1)', 'Puma (1)', 'Versace (1)', 'Sin marca (1)']);
+
+  await page.locator('#filterSeccion').selectOption('dama');
+  await expect(marca.locator('option')).toHaveText(['Todas las marcas', 'Nike (1)', 'Puma (1)']);
+  await marca.selectOption('Puma');
+  await expect(cards).toHaveCount(1);
+  expect(await codigos()).toEqual(['D1']);
+  await expect(page.locator('#filterCuenta')).toHaveText('1 de 5');
+  await page.locator('#filterSeccion').selectOption('caballero'); // Puma no tiene caballero: vuelve a "Todas"
+  await expect(marca).toHaveValue('');
+  expect(await codigos()).toEqual(['C1']);
+  await page.locator('#filterSeccion').selectOption('');
+  await marca.selectOption('__sin__');
+  expect(await codigos()).toEqual(['P1']);
+  await marca.selectOption('');
+
+  await page.locator('#adminSearch').fill('fraiche'); // sin tilde encuentra "Fraîche"
+  expect(await codigos()).toEqual(['V1']);
+  await page.locator('#adminSearch').fill('versace 100');
+  expect(await codigos()).toEqual(['V1']);
+  await page.locator('#adminSearch').fill('');
+  await expect(page.locator('#filterCuenta')).toHaveText('');
+
+  await page.locator('#filterDisp').selectOption('pendiente');
+  expect(await codigos()).toEqual(['V1']);
+  await page.locator('#filterDisp').selectOption('agotado');
+  expect(await codigos()).toEqual(['OCULTO']);
+  await page.locator('#filterDisp').selectOption('disponible');
+  expect(await codigos()).toEqual(['C1', 'D1', 'P1']);
+});
+
+test('la rueda del mouse no cambia un campo de numero', async ({ page }, info) => {
+  test.skip(info.project.name === 'celular', 'en el celular no hay rueda');
+  await entrar(page, 'Compras');
+  const tc = page.locator('#cfgTC');
+  await expect(tc).toHaveValue('7.92');
+  await tc.click();
+  await expect(tc).toBeFocused();
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
+  await page.mouse.wheel(0, 300);
+  await expect(tc).toHaveValue('7.92');
+  await expect(tc).not.toBeFocused(); // suelta el foco y la página se desplaza
+});
+
 test('crear producto con foto', async ({ page, db }) => {
   await entrar(page, 'Mis productos');
   await page.locator('#headerAddBtn').click();

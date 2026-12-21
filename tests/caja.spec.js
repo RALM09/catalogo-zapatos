@@ -242,7 +242,7 @@ test('memoria: un código ya confirmado sale lleno la siguiente vez', async ({ p
 test('ver los productos de una sola compra y revisarlos', async ({ page }) => {
   await empezar(page, ADIDAS, TICKET);
   for (const t of ['Adidas', 'Burlington']) await compra(page, t).getByRole('button', { name: 'Miriam' }).click();
-  await compra(page, 'Burlington').getByRole('button', { name: 'Ver sus 3 productos' }).click();
+  await compra(page, 'Burlington').getByRole('button', { name: 'Revisar sus 3 pendientes' }).click();
   const filas = page.locator('#crFilas .cr-fila');
   await expect(filas).toHaveCount(3);
   await expect(filas.last()).toContainText('Bolsa baguette');
@@ -259,6 +259,194 @@ test('ver los productos de una sola compra y revisarlos', async ({ page }) => {
 
   await page.locator('#crVerDe').selectOption({ label: 'Adidas AD00000001 (2)' });
   await expect(page.locator('#crAvance')).toHaveText('0 de 2 revisados');
+});
+
+test('borrar una foto subida y quitar o recuperar una de la tienda', async ({ page, db }) => {
+  await empezar(page, PUMA);
+  await compra(page, 'Puma').getByRole('button', { name: 'Miriam' }).click();
+  await pie(page, 'Siguiente: revisar').click();
+  await pie(page, 'Revisar el siguiente').click();
+  const fotos = page.locator('#crFotos .cr-foto');
+  await expect(fotos).toHaveCount(6);
+  await fotos.nth(0).click();
+  await page.locator('#crFotoInput').setInputFiles({ name: 'f.png', mimeType: 'image/png', buffer: PNG });
+  await expect(fotos).toHaveCount(7);
+  await expect(page.locator('#crFotosCuenta')).toContainText('2 de 5 elegidas');
+
+  // La de la tienda solo se quita (sin preguntar) y se puede recuperar
+  await page.getByRole('button', { name: 'Quitar esta foto de las opciones' }).first().click();
+  await expect(fotos).toHaveCount(6);
+  await expect(page.locator('#crFotosCuenta')).toContainText('1 de 5 elegidas');
+  await page.locator('#crVolverFotos').click();
+  await expect(fotos).toHaveCount(7);
+  await expect(page.locator('#crVolverFotos')).toBeHidden();
+
+  // La que subio ella se borra de verdad, despues de confirmar
+  await page.getByRole('button', { name: 'Borrar esta foto' }).click();
+  await expect(page.locator('#confirmMsg')).toContainText('no se puede recuperar');
+  await page.locator('.confirm-cancel').click();
+  await expect(fotos).toHaveCount(7);
+  await page.getByRole('button', { name: 'Borrar esta foto' }).click();
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('Foto borrada');
+  await expect(fotos).toHaveCount(6);
+  await expect(page.locator('#crFotosCuenta')).toContainText('Toca las 4 o 5');
+  expect(db.borrados).toEqual(db.archivos);
+  await guardado(page);
+  const p = db.t.importaciones[0].datos.productos[0];
+  expect([p.fotos, p.propias, p.extras.filter(u => u.includes('imagenes-productos'))]).toEqual([[], [], []]);
+});
+
+test('el paso 2 muestra el avance de cada compra', async ({ page }) => {
+  await empezar(page, ADIDAS, TICKET);
+  for (const t of ['Adidas', 'Burlington']) await compra(page, t).getByRole('button', { name: 'Miriam' }).click();
+  await expect(compra(page, 'Burlington').locator('.cr-avance-compra')).toContainText('0 de 3 revisados');
+  await compra(page, 'Burlington').getByRole('button', { name: 'Revisar sus 3 pendientes' }).click();
+  await pie(page, 'Revisar el siguiente').click();
+  await pie(page, 'Confirmado').click();
+  await pie(page, 'No llegó').click();
+  await page.locator('.cr-paso', { hasText: '2. Compras' }).click();
+  const b = compra(page, 'Burlington').locator('.cr-avance-compra');
+  await expect(b).toContainText('2 de 3 revisados');
+  await expect(b).toContainText('1 confirmado • 1 no llegó');
+  await expect(b.locator('.cr-barra div')).toHaveAttribute('style', /width:66\.6/);
+  await expect(compra(page, 'Adidas').locator('.cr-avance-compra')).toContainText('0 de 2 revisados');
+  await expect(page.locator('#crAvanceCaja')).toContainText('2 de 5 revisados');
+  await expect(compra(page, 'Burlington').getByRole('button', { name: 'Revisar sus 1 pendientes' })).toBeVisible();
+});
+
+test('caja guardada sin publicar y después "Publicar toda la caja"', async ({ page, db }) => {
+  await empezar(page, PUMA, TICKET);
+  await expect(page.locator('.cr-compra')).toHaveCount(2);
+  await page.locator('.cr-paso', { hasText: '1. Caja' }).click();
+  // "Ya tenemos la caja" apagado: se revisa primero
+  await page.locator('label.toggle-switch', { has: page.locator('#crLlego') }).click();
+  await expect(page.locator('#crLlego')).not.toBeChecked();
+  await pie(page, 'Siguiente: las compras').click();
+  for (const t of ['Puma', 'Burlington']) await compra(page, t).getByRole('button', { name: 'Miriam' }).click();
+  await pie(page, 'Siguiente: revisar').click();
+  await pie(page, 'Revisar el siguiente').click();
+  await page.locator('#crFotos .cr-foto').first().click(); // Puma, con foto
+  await page.locator('#crTalla').fill('41');
+  await pie(page, 'Confirmado').click();
+  await pie(page, 'Confirmado').click(); // perfume, sin foto
+  await pie(page, 'Confirmado').click(); // el otro perfume, sin foto
+  await pie(page, 'No llegó').click();
+  await pie(page, 'Siguiente: guardar').click();
+  await expect(page.locator('#crCuerpo')).toContainText('Publicar toda la caja');
+  await pie(page, 'Guardar todo').click();
+  await expect(page.locator('#toast')).toContainText('Publícalos en Compras');
+
+  const nuevos = () => db.t.productos.filter(p => ['311728_05', '32173'].includes(p.codigo));
+  expect(nuevos().map(p => [p.codigo, p.disponible, p.pendiente_llegada])).toEqual([['311728_05', false, true], ['32173', false, true]]);
+  const caja = page.locator('#cajasList > .compras-card', { hasText: 'Caja #2' });
+  // Los 2 perfumes iguales son un solo producto con 2 existencias
+  await expect(caja).toContainText('2 productos pendientes de llegada, sin publicar');
+  await expect(page.locator('#cajasList > .compras-card', { hasText: 'Caja 1' }).getByRole('button', { name: 'Publicar toda la caja' })).toHaveCount(0);
+
+  await caja.getByRole('button', { name: 'Publicar toda la caja' }).click();
+  await expect(page.locator('#confirmMsg')).toContainText('Se publicará 1 producto de "Caja #2"');
+  await expect(page.locator('#confirmMsg')).toContainText('1 producto sin foto queda oculto');
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('1 producto publicado');
+  expect(nuevos().map(p => [p.codigo, p.disponible, p.pendiente_llegada])).toEqual([['311728_05', true, false], ['32173', false, false]]);
+  await expect(caja.getByRole('button', { name: 'Publicar toda la caja' })).toHaveCount(0);
+  expect(db.t.productos.filter(p => p.codigo === 'OCULTO')[0].disponible).toBe(false); // no toca productos de otras cajas
+});
+
+test('dos unidades iguales son un solo producto, con la foto de cualquiera de las dos', async ({ page, db }) => {
+  await empezar(page, TICKET);
+  await compra(page, 'Burlington').getByRole('button', { name: 'Miriam' }).click();
+  await pie(page, 'Siguiente: revisar').click();
+  await pie(page, 'Revisar el siguiente').click();
+  await expect(page.locator('#crCuerpo').getByText('Producto 1 de 3')).toBeVisible();
+  await pie(page, 'Confirmado').click(); // la primera unidad, sin foto
+  await expect(page.locator('#crCuerpo').getByText('Producto 2 de 3')).toBeVisible();
+  await page.locator('#crFotoInput').setInputFiles({ name: 'f.png', mimeType: 'image/png', buffer: PNG }); // solo la segunda tiene foto
+  await pie(page, 'Confirmado').click();
+  await pie(page, 'No llegó').click(); // la bolsa
+  await pie(page, 'Siguiente: guardar').click();
+  await pie(page, 'Guardar todo').click();
+  await expect(page.locator('#toast')).toContainText('Caja guardada');
+  const p = db.t.productos.filter(x => x.codigo === '32173');
+  expect(p.map(x => [x.existencias, x.imagenes.length, x.disponible])).toEqual([[2, 1, true]]);
+  expect(db.t.factura_productos.filter(x => x.codigo === '32173').map(x => x.producto_id)).toEqual([p[0].id, p[0].id]);
+});
+
+test('ver las fotos en grande, pasarlas y elegir desde ahí', async ({ page, db }) => {
+  await empezar(page, PUMA);
+  await compra(page, 'Puma').getByRole('button', { name: 'Miriam' }).click();
+  await pie(page, 'Siguiente: revisar').click();
+  await pie(page, 'Revisar el siguiente').click();
+  const fotos = page.locator('#crFotos .cr-foto'), visor = page.locator('#photoViewer');
+  const cuenta = page.locator('#photoViewerCuenta'), accion = page.locator('#photoViewerAccion');
+  await expect(fotos).toHaveCount(6);
+
+  await page.getByRole('button', { name: 'Ver más grande' }).nth(1).click();
+  await expect(visor).toHaveClass(/open/);
+  await expect(cuenta).toHaveText('2 de 6');
+  await expect(page.locator('#photoViewerImg')).toHaveAttribute('src', /w_1200,h_1200/); // en grande
+  await expect(page.locator('#photoViewerThumbs img')).toHaveCount(6);
+  await page.getByRole('button', { name: 'Foto siguiente' }).click();
+  await expect(cuenta).toHaveText('3 de 6');
+  await expect(accion).toHaveText('Elegir esta foto');
+  await accion.click();
+  await expect(accion).toContainText('Portada');
+  await expect(fotos.nth(2)).toHaveClass(/elegida/);
+  await expect(visor).toHaveClass(/open/); // elegir no cierra el carrusel
+
+  await page.keyboard.press('ArrowLeft');
+  await expect(cuenta).toHaveText('2 de 6');
+  await page.getByRole('button', { name: 'Foto anterior' }).click();
+  await page.getByRole('button', { name: 'Foto anterior' }).click();
+  await expect(cuenta).toHaveText('6 de 6'); // da la vuelta
+  await page.locator('#photoViewerImg').evaluate(el => { // deslizar a la izquierda = siguiente
+    const t = x => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 });
+    el.dispatchEvent(new TouchEvent('touchstart', { touches: [t(300)], changedTouches: [t(300)], bubbles: true }));
+    el.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(140)], bubbles: true }));
+  });
+  await expect(cuenta).toHaveText('1 de 6');
+  await page.keyboard.press('Escape');
+  await expect(visor).not.toHaveClass(/open/);
+  await expect(page.locator('#crPantalla')).toHaveClass(/open/);
+
+  await page.getByRole('button', { name: 'Ver más grande' }).nth(2).click();
+  await accion.click(); // quitar la que estaba elegida
+  await expect(accion).toHaveText('Elegir esta foto');
+  await visor.click({ position: { x: 8, y: 8 } }); // tocar el fondo cierra
+  await expect(visor).not.toHaveClass(/open/);
+  await expect(page.locator('#crFotos .cr-foto.elegida')).toHaveCount(0);
+
+  // El visor de la pestaña Productos sigue igual: con una sola foto no hay flechas ni botón
+  await page.evaluate(() => openPhotoViewer(['https://example.com/a.jpg'], 0));
+  await expect(page.locator('#photoViewerAnt')).toBeHidden();
+  await expect(accion).toBeHidden();
+  await expect(cuenta).toHaveText('');
+  await page.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(visor).not.toHaveClass(/open/);
+});
+
+test('el mismo producto en dos facturas es una sola línea del catálogo con 2 existencias', async ({ page, db }) => {
+  const noir = { codigo: '34956', nombre: 'Set Guess Seductive Noir', seccion: 'perfumes', genero: 'Caballero', talla: '75ml', precio: 19.99 };
+  const oct = archivo({ proveedor: 'Burlington', tienda: 'Burlington', numero: '53334', fecha: '2026-10-25', impuesto: 1.2, total: 21.19, productos: [noir] }, 'oct.json');
+  const nov = archivo({ proveedor: 'Burlington', tienda: 'Burlington', numero: '70593', fecha: '2026-11-21', impuesto: 1.2, total: 21.19, productos: [noir] }, 'nov.json');
+  await empezar(page, oct, nov);
+  await expect(page.locator('.cr-compra')).toHaveCount(2);
+  for (const c of await page.locator('.cr-compra').all()) await c.getByRole('button', { name: 'Raúl' }).click();
+  await pie(page, 'Siguiente: revisar').click();
+  await pie(page, 'Revisar el siguiente').click();
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#crFotoInput').setInputFiles({ name: 'f.png', mimeType: 'image/png', buffer: PNG });
+    await pie(page, 'Confirmado').click();
+  }
+  await pie(page, 'Siguiente: guardar').click();
+  await pie(page, 'Guardar todo').click();
+  await expect(page.locator('#toast')).toContainText('Caja guardada');
+  const p = db.t.productos.filter(x => x.codigo === '34956');
+  expect(p.map(x => [x.existencias, x.propietario])).toEqual([[2, 'Raul']]);
+  const lineas = db.t.factura_productos.filter(x => x.codigo === '34956');
+  expect(lineas.map(x => x.producto_id)).toEqual([p[0].id, p[0].id]); // cada factura con su línea y su costo
+  expect(new Set(lineas.map(x => x.factura_id)).size).toBe(2);
 });
 
 test('compra y producto a mano', async ({ page, db }) => {
@@ -279,6 +467,99 @@ test('compra y producto a mano', async ({ page, db }) => {
   await pie(page, 'Guardar todo').click();
   await expect(page.locator('#toast')).toContainText('Caja guardada');
   expect(db.t.productos.find(p => p.codigo === 'G1')).toMatchObject({ disponible: false, pendiente_llegada: false }); // sin foto = oculto
+});
+
+test('un producto agregado a mano se puede eliminar; los del ticket no', async ({ page, db }) => {
+  await empezar(page, PUMA);
+  await compra(page, 'Puma').getByRole('button', { name: 'Miriam' }).click();
+  await compra(page, 'Puma').getByRole('button', { name: 'Agregar un producto' }).click();
+  await page.locator('#crFotoInput').setInputFiles({ name: 'f.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('#crFotosCuenta')).toContainText('1 de 5');
+  await expect(pie(page, 'No llegó')).toHaveCount(0);
+  await pie(page, 'Eliminar').click();
+  await expect(page.locator('#confirmMsg')).toContainText('Se quita "Sin nombre" de la caja');
+  await page.locator('.confirm-cancel').click();
+  await expect(pie(page, 'Eliminar')).toBeVisible();
+  await pie(page, 'Eliminar').click();
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('Producto eliminado');
+  await expect(page.locator('.cr-fila')).toHaveCount(1); // queda solo el del ticket
+  expect(db.borrados).toEqual(db.archivos); // su foto se borró del Storage
+  await guardado(page);
+  expect(db.t.importaciones[0].datos.productos).toHaveLength(1);
+
+  await page.locator('.cr-fila').first().click(); // el del ticket no se elimina: se marca "No llegó"
+  await expect(pie(page, 'No llegó')).toBeVisible();
+  await expect(pie(page, 'Eliminar')).toHaveCount(0);
+  await page.locator('.cr-paso', { hasText: '4. Guardar' }).click();
+  await expect(page.locator('#crProblemas')).toContainText('Faltan 1 productos por revisar');
+});
+
+test('un producto agregado a mano puede costar $0 si se escribe (vino sin cobrarse)', async ({ page, db }) => {
+  await empezar(page, PUMA);
+  await compra(page, 'Puma').getByRole('button', { name: 'Miriam' }).click();
+  await compra(page, 'Puma').getByRole('button', { name: 'Agregar un producto' }).click();
+  await chip(page, '#crSecciones', 'Otras Marcas').click();
+  await page.locator('#crNombreProd').fill('Regalo');
+  await page.locator('#crCodigo').fill('R1');
+  await pie(page, 'Confirmado').click();
+  await expect(page.locator('#toast')).toContainText('Falta lo que costó'); // vacío no vale
+  await page.locator('#crDolares').fill('0');
+  await chip(page, '#crSecciones', 'Dama').click(); // se vuelve a pintar: el 0 se queda escrito
+  await chip(page, '#crSecciones', 'Otras Marcas').click();
+  await expect(page.locator('#crDolares')).toHaveValue('0');
+  await expect(page.locator('#crCosto')).toContainText('Producto ($0.00)Q0.00');
+  await pie(page, 'Confirmado').click();
+  await expect(page.locator('#confirmMsg')).toContainText('solo su parte del flete');
+  await page.locator('.confirm-cancel').click();
+  await expect(page.locator('#crNombreProd')).toBeVisible(); // sigue en el producto, sin confirmar
+  await pie(page, 'Confirmado').click();
+  await page.locator('#confirmOkBtn').click();
+  await page.locator('.cr-paso', { hasText: '2. Compras' }).click();
+  await expect(compra(page, 'Puma')).toContainText('Cuadra'); // el ticket no cambia
+  await expect(compra(page, 'Puma').locator('.cr-avance-compra')).toContainText('1 confirmado');
+  await guardado(page);
+  const x = db.t.importaciones[0].datos.productos.find(p => p.codigo === 'R1');
+  expect([x.estado, x.precio]).toEqual(['ok', 0]);
+
+  await compra(page, 'Puma').getByRole('button', { name: 'Revisar sus 1 pendientes' }).click();
+  await pie(page, 'Revisar el siguiente').click();
+  await page.locator('#crTalla').fill('41');
+  await pie(page, 'Confirmado').click();
+  await pie(page, 'Siguiente: guardar').click();
+  await pie(page, 'Guardar todo').click();
+  await expect(page.locator('#toast')).toContainText('Caja guardada');
+  const linea = db.t.factura_productos.find(l => l.codigo === 'R1');
+  expect([linea.precio_dolares, linea.impuesto_dolares]).toEqual([0, 0]);
+  expect(db.t.facturas.find(f => f.id === linea.factura_id).total_factura).toBe(40); // lo mismo que el ticket
+});
+
+test('archivo de fotos: agrega opciones por código sin repetir ni tocar las elegidas', async ({ page, db }) => {
+  const img = (h, f) => `https://assets.adidas.com/images/w_500,f_auto,q_auto/${h}_9366/${f}`;
+  const fotosJson = (fotos, nombre = 'fotos.json') => ({ name: nombre, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ formato: 'fotos-caja', version: 1, tienda: 'Adidas', fotos })) });
+  const FOTOS = fotosJson({
+    JR4944: [img('a1', 'Galaxy_7_Running_Shoes_Blue_JR4944_HM1.jpg'), // la misma del correo, con otro nombre
+      img('c3', 'Galaxy_7_Running_Shoes_Blue_JR4944_HM3_hover.jpg'), img('d4', 'Galaxy_7_Running_Shoes_Blue_JR4944_HM4.jpg'),
+      'javascript:alert(1)', 'http://inseguro.com/x.jpg'],
+    ZZ999: [img('e5', 'Otro_ZZ999_HM1.jpg')] });
+  await empezar(page, ADIDAS);
+  await expect(page.locator('.cr-compra')).toHaveCount(1);
+  await page.locator('#crArchivos').setInputFiles(FOTOS);
+  await expect(page.locator('#toast')).toContainText('2 fotos nuevas para 1 producto');
+  await expect(page.locator('.cr-compra')).toHaveCount(1); // no es una compra
+  await page.locator('#crArchivos').setInputFiles(fotosJson({ JR4944: [img('c3', 'x_JR4944_HM3.jpg')] }, 'otra-vez.json'));
+  await expect(page.locator('#toast')).toContainText('Esas fotos ya estaban');
+  await page.locator('#crArchivos').setInputFiles(fotosJson({ NADA1: [img('f6', 'x.jpg')] }, 'ajeno.json'));
+  await expect(page.locator('#confirmMsg')).toContainText('ajeno.json: ninguno de sus códigos está en esta caja');
+  await page.locator('#confirmOkBtn').click();
+
+  await pie(page, 'Siguiente: revisar').click();
+  await page.locator('.cr-fila', { hasText: 'Galaxy 7' }).click();
+  await expect(page.locator('#crFotos .cr-foto')).toHaveCount(3); // la del correo + 2 nuevas
+  await expect(page.locator('#crFotos .cr-foto.elegida')).toHaveCount(1); // la portada del correo sigue elegida
+  await guardado(page);
+  const p = db.t.importaciones[0].datos.productos.find(x => x.codigo === 'JR4944');
+  expect(p.extras).toEqual([img('a1', 'Galaxy_7_Running_Shoes_JR4944_HM1.jpg'), img('c3', 'Galaxy_7_Running_Shoes_Blue_JR4944_HM3_hover.jpg'), img('d4', 'Galaxy_7_Running_Shoes_Blue_JR4944_HM4.jpg')]);
 });
 
 test('descartar un borrador borra sus fotos', async ({ page, db }) => {

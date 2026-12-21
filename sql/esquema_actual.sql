@@ -9,7 +9,7 @@
 -- Reemplaza como fuente de consulta a los scripts de sql/antiguos/, que
 -- quedaron desactualizados.
 --
--- Al dia con los scripts de sql/aplicados/ (ultimo: 04). Falta el 03. No incluye datos.
+-- Al dia con los scripts de sql/aplicados/ (01 a 04). No incluye datos.
 -- =====================================================================
 
 BEGIN;
@@ -270,8 +270,12 @@ GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN
      public.vendedor_productos
   TO service_role;
 
--- El publico solo lee estas dos (RLS filtra las filas)
-GRANT SELECT ON public.productos, public.config TO anon;
+-- El publico solo lee config y estas columnas de productos (RLS filtra las filas).
+-- Nunca agregar costos, ganancias, precio_interno ni propietario.
+GRANT SELECT ON public.config TO anon;
+GRANT SELECT (id, seccion, marca, talla, codigo, descripcion, genero,
+              precio, imagenes, disponible, created_at)
+  ON public.productos TO anon;
 
 
 -- ═══ CAJA RAPIDA (script 04) ═══════════════════════════════════════════════
