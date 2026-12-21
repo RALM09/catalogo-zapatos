@@ -331,7 +331,8 @@ function buildCard(p){
   card.className='product-card';
   var t=THEMES[p.seccion]||THEMES['all'];
   var badgeText='', badgeStyle='background:linear-gradient(135deg,'+t.from+','+t.to+')';
-  if(p.precio){ badgeText='OFERTA'; badgeStyle='background:linear-gradient(135deg,#e53935,#ff6f00)'; }
+  // OFERTA solo para la seccion Ofertas: el precio se muestra en todos los que lo tengan
+  if(p.seccion==='ofertas'){ badgeText='OFERTA'; badgeStyle='background:linear-gradient(135deg,#e53935,#ff6f00)'; }
   else if(p.seccion==='dama') badgeText='Dama';
   else if(p.seccion==='caballero') badgeText='Caballero';
   else if(p.seccion==='perfumes'){

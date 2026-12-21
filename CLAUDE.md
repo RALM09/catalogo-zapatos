@@ -65,7 +65,7 @@ README.md                Guía de instalación v2 (DESACTUALIZADA)
 ### `index.html` — catálogo público
 - Carga `config` (secciones, marcas, nombre, subtitulo, footer_texto) y `productos` con `disponible=true`, orden `created_at desc`, pidiendo **solo** las columnas de `COLUMNAS_PUBLICAS` (nunca `select('*')`).
 - Filtros por sección y marca. Botones de marca = las de `config.marcas` (en su orden) + las que tengan los productos y falten en config (alfabético); solo se muestran las que tienen productos en la sección activa. En `perfumes` se oculta marca y aparece género (Mujer/Hombre/Unisex ↔ `Dama/Caballero/Unisex`). Búsqueda por código, talla o marca.
-- Tema de colores por sección (`THEMES`). Badge "OFERTA" si `productos.precio` (texto) no está vacío.
+- Tema de colores por sección (`THEMES`). Badge "OFERTA" solo en la sección `ofertas` (corregido el 2026-12-20: antes salía en todo producto con precio, o sea en casi todos). El precio (`productos.precio`) se muestra en todos los que lo tengan.
 - Botón WhatsApp: `https://wa.me/?text=...` **sin número** (el cliente elige el contacto). `buildWAMsg()` arma el mensaje.
 - Lazy loading con `IntersectionObserver` (tarjetas + `data-src` en imágenes). Modal con carrusel y swipe.
 
@@ -111,7 +111,7 @@ Módulos JS marcados con `// ---- NOMBRE ----` y `// ══ MÓDULO X ══` (C
 
 Columnas que el código lee/escribe:
 
-- **productos**: `id`, `seccion`, `marca`, `talla` (en perfumes = contenido ml/oz), `codigo`, `descripcion`, `genero` (`Dama|Caballero|Unisex|''`), `precio` (TEXT = **precio de oferta público**), `precio_interno` (num, solo admin/vendedoras), `imagenes` (TEXT[], `[0]` = portada), `disponible` (publicado vs borrador/oculto), `pendiente_llegada`, `existencias` (int), `propietario`, `costo_directo`, `ganancia_directa`, `ganancia_raul`, `ganancia_miriam`, `ganancia_vendedor`, `created_at`.
+- **productos**: `id`, `seccion`, `marca`, `talla` (en perfumes = contenido ml/oz), `codigo`, `descripcion`, `genero` (`Dama|Caballero|Unisex|''`), `precio` (TEXT = **precio público**, "Precio publico" en el formulario; Miriam lo pone en casi todos; "Subir una caja" pone el precio de vendedora, como ella hacía en la caja 13), `precio_interno` (num, solo admin/vendedoras), `imagenes` (TEXT[], `[0]` = portada), `disponible` (publicado vs borrador/oculto), `pendiente_llegada`, `existencias` (int), `propietario`, `costo_directo`, `ganancia_directa`, `ganancia_raul`, `ganancia_miriam`, `ganancia_vendedor`, `created_at`.
 - **config** (`clave` PK, `valor` TEXT): `secciones` (JSON `[{id,label}]`), `marcas` (JSON `["Puma",...]`), `nombre`, `subtitulo`, `footer_texto`, `tipo_cambio`, `porc_ganancia`, `ganancia_zapatos`, `ganancia_perfumes`, `ganancia_otras`. Sembradas pero sin uso: `whatsapp`, `ganancia_gorras`. Escribir con `upsert({clave, valor}, {onConflict:'clave'})`.
 - **proveedores**: `id`, `nombre`, `categoria`.
 - **cajas** (envío importado): `id`, `nombre`, `fecha`, `flete_dolares` (def. 175), `tipo_cambio`, `total_productos`, `flete_por_producto` (**columna GENERADA** = flete × tc / total; no escribirla), `notas`.
@@ -239,7 +239,7 @@ Objetivo del usuario: dejar el Excel y centralizar todo en el sistema. No subir 
 - **Caja**: envío importado; agrupa facturas y reparte el flete entre `total_productos`.
 - **Factura**: compra a un proveedor dentro de una caja; tiene propietario (Miriam o Raul).
 - **Precio de venta**: precio al público en Q. **Precio vendedor**: precio de venta + ganancia de la vendedora; la diferencia es su comisión.
-- **Precio (oferta)**: texto libre en `productos.precio`; si existe, el catálogo muestra "OFERTA".
+- **Precio público**: texto libre en `productos.precio`; el catálogo lo muestra. "OFERTA" = producto de la sección Ofertas.
 - **Precio interno**: número en `productos.precio_interno`; nunca visible al público.
 - **Borrador / Oculto**: `disponible = false`. **Pendiente de llegada**: comprado pero aún no recibido.
 - **Existencias**: unidades del producto; cada venta resta 1.

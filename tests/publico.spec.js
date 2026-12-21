@@ -46,11 +46,21 @@ test('catalogo: buscar, abrir el detalle y enlace de WhatsApp', async ({ page })
   await page.goto('/');
   await page.locator('#searchInput').fill('C1');
   await expect(page.locator('.product-card')).toHaveCount(1);
-  await expect(page.locator('.card-badge')).toHaveText('OFERTA');
+  await expect(page.locator('.card-badge')).toHaveText('Caballero'); // tiene precio, pero no es de Ofertas
+  await expect(page.locator('.card-precio')).toHaveText('Q. 350.00');
   await page.locator('.product-card .card-marca').click();
   await expect(page.locator('#modalOverlay')).toHaveClass(/open/);
   await expect(page.locator('#modalPrecio')).toHaveText('Q. 350.00');
   expect(decodeURIComponent(await page.locator('#modalWaBtn').getAttribute('href'))).toContain('Codigo: C1');
+});
+
+test('catalogo: la etiqueta OFERTA solo sale en la seccion Ofertas', async ({ page, db }) => {
+  db.t.productos.push({ ...db.t.productos[1], id: '00000000-0000-4000-8000-0000000000f2', seccion: 'ofertas', codigo: 'OF1', precio: 'Q. 250.00' });
+  await page.goto('/');
+  await expect(page.locator('.product-card')).toHaveCount(4);
+  await expect(page.locator('.card-badge', { hasText: 'OFERTA' })).toHaveCount(1);
+  await expect(page.locator('.product-card', { hasText: 'OF1' }).locator('.card-badge')).toHaveText('OFERTA');
+  await expect(page.locator('.product-card', { hasText: 'C1' }).locator('.card-badge')).toHaveText('Caballero');
 });
 
 test('portal de vendedoras: PIN incorrecto, vendedora inactiva y acceso correcto', async ({ page, db }) => {
