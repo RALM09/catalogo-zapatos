@@ -64,7 +64,7 @@ README.md                Guía de instalación v2 (DESACTUALIZADA)
 
 ### `index.html` — catálogo público
 - Carga `config` (secciones, marcas, nombre, subtitulo, footer_texto) y `productos` con `disponible=true`, orden `created_at desc`, pidiendo **solo** las columnas de `COLUMNAS_PUBLICAS` (nunca `select('*')`).
-- Filtros por sección y marca. Botones de marca = las de `config.marcas` (en su orden) + las que tengan los productos y falten en config (alfabético); solo se muestran las que tienen productos en la sección activa. En `perfumes` se oculta marca y aparece género (Mujer/Hombre/Unisex ↔ `Dama/Caballero/Unisex`). Búsqueda por código, talla o marca.
+- Filtros por sección y marca. Botones de marca = las de `config.marcas` (en su orden) + las que tengan los productos y falten en config (alfabético); solo se muestran las que tienen productos en la sección activa. En `perfumes` se oculta marca y aparece género (Mujer/Hombre/Unisex ↔ `Dama/Caballero/Unisex`). Búsqueda sin tildes por nombre (`descripcion`), marca, código, talla y género, con varias palabras (deben estar todas). Los perfumes de "Subir una caja" no traen marca: su nombre está en la descripción. El precio se pinta con `precioQ()` ("650", "Q. 400.00" → "Q650", "Q400"), también en el mensaje de WhatsApp.
 - Tema de colores por sección (`THEMES`). Badge "OFERTA" solo en la sección `ofertas` (corregido el 2026-12-20: antes salía en todo producto con precio, o sea en casi todos). El precio (`productos.precio`) se muestra en todos los que lo tengan.
 - Botón WhatsApp: `https://wa.me/?text=...` **sin número** (el cliente elige el contacto). `buildWAMsg()` arma el mensaje.
 - Lazy loading con `IntersectionObserver` (tarjetas + `data-src` en imágenes). Modal con carrusel y swipe.

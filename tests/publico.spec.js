@@ -47,11 +47,12 @@ test('catalogo: buscar, abrir el detalle y enlace de WhatsApp', async ({ page })
   await page.locator('#searchInput').fill('C1');
   await expect(page.locator('.product-card')).toHaveCount(1);
   await expect(page.locator('.card-badge')).toHaveText('Caballero'); // tiene precio, pero no es de Ofertas
-  await expect(page.locator('.card-precio')).toHaveText('Q. 350.00');
+  await expect(page.locator('.card-precio')).toHaveText('Q350');
   await page.locator('.product-card .card-marca').click();
   await expect(page.locator('#modalOverlay')).toHaveClass(/open/);
-  await expect(page.locator('#modalPrecio')).toHaveText('Q. 350.00');
+  await expect(page.locator('#modalPrecio')).toHaveText('Q350');
   expect(decodeURIComponent(await page.locator('#modalWaBtn').getAttribute('href'))).toContain('Codigo: C1');
+  expect(decodeURIComponent(await page.locator('#modalWaBtn').getAttribute('href'))).toContain('Precio: Q350');
 });
 
 test('catalogo: la etiqueta OFERTA solo sale en la seccion Ofertas', async ({ page, db }) => {
@@ -61,6 +62,26 @@ test('catalogo: la etiqueta OFERTA solo sale en la seccion Ofertas', async ({ pa
   await expect(page.locator('.card-badge', { hasText: 'OFERTA' })).toHaveCount(1);
   await expect(page.locator('.product-card', { hasText: 'OF1' }).locator('.card-badge')).toHaveText('OFERTA');
   await expect(page.locator('.product-card', { hasText: 'C1' }).locator('.card-badge')).toHaveText('Caballero');
+});
+
+test('catalogo: busca por el nombre aunque no tenga marca, sin tildes y con varias palabras', async ({ page, db }) => {
+  db.t.productos.push({ ...db.t.productos[2], id: '00000000-0000-4000-8000-0000000000f3', marca: '', descripcion: 'Dolce & Gabbana Q', codigo: 'DG1', talla: '50ml', genero: 'Caballero', precio: '850' });
+  db.t.productos.push({ ...db.t.productos[2], id: '00000000-0000-4000-8000-0000000000f4', marca: '', descripcion: 'Eau Fraîche', codigo: 'EF1', talla: '100ml', precio: '1150' });
+  await page.goto('/');
+  await expect(page.locator('.product-card')).toHaveCount(5);
+  const buscar = async (texto, codigos) => {
+    await page.locator('#searchInput').fill(texto);
+    await expect(page.locator('.card-codigo')).toHaveText(codigos.map(c => 'Cod: ' + c));
+  };
+  await buscar('Dolce', ['DG1']);
+  await buscar('dolce 50', ['DG1']);
+  await buscar('dolce 100', []);
+  await buscar('fraiche', ['EF1']); // sin tilde encuentra "Fraîche"
+  await buscar('hombre', ['DG1']);
+  await page.locator('#searchInput').fill('');
+  await expect(page.locator('.product-card')).toHaveCount(5);
+  await expect(page.locator('.product-card', { hasText: 'EF1' }).locator('.card-precio')).toHaveText('Q1,150');
+  await expect(page.locator('.product-card', { hasText: 'DG1' }).locator('.card-precio')).toHaveText('Q850');
 });
 
 test('portal de vendedoras: PIN incorrecto, vendedora inactiva y acceso correcto', async ({ page, db }) => {
