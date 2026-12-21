@@ -84,6 +84,64 @@ test('catalogo: busca por el nombre aunque no tenga marca, sin tildes y con vari
   await expect(page.locator('.product-card', { hasText: 'DG1' }).locator('.card-precio')).toHaveText('Q850');
 });
 
+const ID_C1 = '00000000-0000-4000-8000-000000000002';
+
+test('catalogo: el mensaje de WhatsApp lleva nombre y enlace, y el enlace abre el producto', async ({ page, db }) => {
+  const id = '00000000-0000-4000-8000-0000000000f5';
+  db.t.productos.push({ ...db.t.productos[2], id, marca: '', descripcion: 'Dolce & Gabbana Q', codigo: 'DG1', talla: '50ml', genero: 'Dama', precio: '850' });
+  await page.goto('/');
+  const tarjeta = page.locator('.product-card', { hasText: 'DG1' });
+  await expect(tarjeta.locator('.card-nombre')).toHaveText('Dolce & Gabbana Q'); // sin marca, el nombre es el titulo
+  await expect(tarjeta.locator('.card-marca')).toHaveCount(0);
+  const mensaje = decodeURIComponent(await tarjeta.locator('.wa-btn').getAttribute('href'));
+  expect(mensaje).toContain('*Dolce & Gabbana Q*');
+  expect(mensaje).toContain('Precio: Q850');
+  const enlace = mensaje.match(/Verlo aqui: (\S+)/)[1];
+  expect(enlace).toBe(new URL('/?s=perfumes&p=' + id, page.url()).href);
+
+  await page.goto(enlace);
+  await expect(page.locator('#modalOverlay')).toHaveClass(/open/);
+  await expect(page.locator('#modalDescripcion')).toHaveText('Dolce & Gabbana Q');
+  await expect(page.locator('#modalMarca')).toBeHidden();
+  await page.locator('.modal-close').click();
+  await expect(page.locator('#modalOverlay')).not.toHaveClass(/open/);
+  expect(page.url()).not.toContain('p=');
+});
+
+test('catalogo: el boton Atras cierra el producto sin salir del catalogo', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.product-card', { hasText: 'C1' }).locator('.card-marca').click();
+  await expect(page.locator('#modalOverlay')).toHaveClass(/open/);
+  expect(page.url()).toContain('p=' + ID_C1);
+  await page.goBack();
+  await expect(page.locator('#modalOverlay')).not.toHaveClass(/open/);
+  await expect(page.locator('.product-card')).toHaveCount(3);
+  expect(page.url()).not.toContain('p=');
+  await page.goForward(); // y Adelante lo vuelve a abrir
+  await expect(page.locator('#modalOverlay')).toHaveClass(/open/);
+  await expect(page.locator('#modalCodigo')).toHaveText('Codigo: C1');
+});
+
+test('catalogo: el enlace de un producto que ya se vendio avisa y muestra su seccion', async ({ page }) => {
+  await page.goto('/?s=perfumes&p=00000000-0000-4000-8000-000000000999');
+  await expect(page.locator('#aviso')).toHaveText('Ese producto ya no está disponible. Mira otros parecidos.');
+  await expect(page.locator('#modalOverlay')).not.toHaveClass(/open/);
+  await expect(page.locator('.product-card')).toHaveCount(1); // solo los perfumes
+  expect(page.url()).not.toContain('p=');
+});
+
+test('catalogo: vista previa al compartir, zoom permitido y busqueda de 16px', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Collection Fe & Style');
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', 'https://collection-fe-and-style.netlify.app/compartir.jpg');
+  expect(await page.locator('meta[name="viewport"]').getAttribute('content')).not.toMatch(/maximum-scale|user-scalable/);
+  const img = await page.request.get('/compartir.jpg');
+  expect(img.status()).toBe(200);
+  expect(img.headers()['content-type']).toBe('image/jpeg');
+  expect((await img.body()).length).toBeLessThan(300 * 1024); // WhatsApp ignora las vistas previas pesadas
+  expect(await page.locator('#searchInput').evaluate(e => getComputedStyle(e).fontSize)).toBe('16px');
+});
+
 test('portal de vendedoras: PIN incorrecto, vendedora inactiva y acceso correcto', async ({ page, db }) => {
   await page.goto('/vendedor.html');
   for (const [usuario, pin] of [['ana', '0000'], ['bea', '1111']]) { // bea esta inactiva
