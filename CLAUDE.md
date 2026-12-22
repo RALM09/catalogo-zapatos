@@ -50,6 +50,9 @@ sql/aplicados/           Historial de scripts ya ejecutados en producción
   02_fix_marcas_config.sql           Completó config.marcas (aplicado y verificado el 2026-12-19)
   03_seguridad_catalogo_publico.sql  Costos ocultos al público (aplicado y verificado el 2026-12-20)
   04_caja_rapida.sql                 Tablas y RPC de "Subir una caja" (aplicado y verificado el 2026-12-20)
+  05_nombres_productos_sin_nombre.sql  Nombre a 29 productos sin marca ni nombre (datos; aplicado y verificado el 2026-12-20)
+  06_recuperar_guess_woman.sql       Regresó al catálogo el 32051LF (datos; aplicado y verificado el 2026-12-22)
+  07_eliminar_venta_regresa_producto.sql  ventas.producto_copia y RPC eliminar_venta (aplicado y verificado el 2026-12-22)
 sql/antiguos/            Scripts de la primera versión, DESACTUALIZADOS (no ejecutar)
 sql/LEEME.md             Guía de la carpeta para el usuario
 tests/admin.spec.js      Pruebas del admin (login, ventas, comisiones, fotos, compras, vendedoras, config)
@@ -121,11 +124,11 @@ Columnas que el código lee/escribe:
 - **cajas** (envío importado): `id`, `nombre`, `fecha`, `flete_dolares` (def. 175), `tipo_cambio`, `total_productos`, `flete_por_producto` (**columna GENERADA** = flete × tc / total; no escribirla), `notas`.
 - **facturas**: `id`, `caja_id` (ON DELETE CASCADE), `numero`, `proveedor_id`, `propietario`, `notas`, `total_impuesto`, `total_factura`, `cantidad_productos`.
 - **factura_productos**: `id`, `factura_id` (CASCADE), `codigo`, `nombre`, `precio_dolares`, `impuesto_dolares`, `costo_quetzales`, `ganancia_mia`, `precio_venta`, `precio_vendedor`, `producto_id` (→ productos, SET NULL), `propietario`, `ganancia_raul`, `ganancia_miriam`, `ganancia_vendedor`.
-- **ventas**: `id`, `producto_id`, `factura_producto_id`, `codigo`, `descripcion`, `seccion`, `imagen` (snapshot del producto, porque el producto puede borrarse), `cliente_id`, `cliente_nombre`, `cliente_telefono`, `vendedor_id`, `vendedora` (nombre snapshot), `propietario`, `monto_total`, `ganancia_mia`, `ganancia_vendedor` (= comisión), `fecha_venta`, `notas`, `comision_pagada`, `comision_pagada_fecha`, `created_at`.
+- **ventas**: `id`, `producto_id`, `factura_producto_id`, `codigo`, `descripcion`, `seccion`, `imagen` (snapshot del producto, porque el producto puede borrarse), `cliente_id`, `cliente_nombre`, `cliente_telefono`, `vendedor_id`, `vendedora` (nombre snapshot), `propietario`, `monto_total`, `ganancia_mia`, `ganancia_vendedor` (= comisión), `fecha_venta`, `notas`, `comision_pagada`, `comision_pagada_fecha`, `producto_copia` (jsonb, script 07), `created_at`.
 - **abonos**: `id`, `venta_id`, `monto`, `fecha`, `notas` (se eliminan con la venta).
 - **clientes**: `id`, `nombre`, `telefono`.
 - **vendedores**: `id`, `nombre`, `telefono`, `usuario` (único, en minúsculas), `activo`, `created_at`. `pin_hash` (bcrypt); el PIN solo se maneja vía RPC.
-- **RPC**: `validar_vendedor(p_usuario, p_pin)`, `get_vendedor_productos()`, `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`.
+- **RPC**: `validar_vendedor(p_usuario, p_pin)`, `get_vendedor_productos()`, `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`, `guardar_caja_importada(p_importacion, p_datos)`, `eliminar_venta(p_venta, p_regresar)`.
 - **Storage**: bucket público `imagenes-productos`. Nombres `<Date.now()>_<i>.jpg` (o `<Date.now()>_cp_<i>.jpg` desde Compras). Para borrar se usa el último segmento de la URL pública.
 - **Seguridad** (el frontend solo usa la anon key; RLS filtra filas, GRANT por columna filtra columnas):
   - `authenticated` → acceso total a todo. Es decir, **cualquier cuenta registrada es admin**: el registro público debe estar cerrado (Supabase → Authentication → Sign In / Providers → "Allow new users to sign up" = OFF). Cerrado y verificado el 2026-12-19 (`/auth/v1/settings` → `disable_signup: true`); 1 solo usuario existente.
@@ -155,6 +158,7 @@ precio_vendedor = precio_venta + ganancia_vend
 - Propietario = Raul → se capturan a mano `ganancia_raul / ganancia_miriam / ganancia_vendedor`. **`ganancia_raul` y `ganancia_miriam` se guardan pero Ventas, Cobros y Comisiones todavía no los usan** (usan `ganancia_mia`); `productos.ganancia_vendedor` solo sirve como sugerencia de comisión al vender.
 - **Registrar venta** (botón "Vendido"): crea `ventas` (+ abono inicial opcional). Costo/ganancia salen de la `factura_productos` más reciente del producto, o de los campos directos del producto. Luego `existencias − 1`; **si quedaba 1, se elimina el producto del catálogo**.
 - **La comisión se define en cada venta** (decisión del usuario, 2026-12-19), no en el producto. Al elegir vendedora aparece el campo con una sugerencia editable: `precio_vendedor − precio_venta` de la compra si es > 0; si no, `productos.ganancia_vendedor`; si no, el monto fijo por sección (`comisionPorSeccion()`). Sin vendedora = 0. Cambiarla no recalcula `ganancia_mia`.
+- **Eliminar venta** (2026-12-22): pregunta si el producto regresa al catálogo. Todo lo hace la RPC `eliminar_venta(p_venta, p_regresar)` en una transacción: si el producto existe suma 1 a existencias; si ya se borró, lo crea igual y con el mismo id desde `ventas.producto_copia` (copia que guarda `saveVenta`) y lo vuelve a ligar a su compra. Las ventas anteriores no tienen copia: regresa oculto (borrador) para revisarlo.
 - **Estado de venta**: `pagado` si saldo ≤ 0.009; `parcial` si tiene abonos; si no `pendiente`. Usar siempre `ventaSaldo / ventaAbonado / ventaEstado` y la tolerancia 0.009.
 - La comisión solo puede marcarse pagada cuando el cliente pagó todo. Con la comisión pagada ya no se puede cambiar la vendedora de esa venta.
 - Editar una venta solo cambia datos básicos (cliente, monto, fecha, notas, vendedora, comisión); no toca inventario ni abonos. Si la comisión ya se pagó, ni la vendedora ni la comisión se pueden cambiar. Una vendedora inactiva o eliminada se conserva con la opción `__conservar__`.
@@ -194,7 +198,7 @@ Objetivo del usuario: dejar el Excel y centralizar todo en el sistema. No subir 
   finally { hideLoader(); }
   ```
 - Helpers del admin (usarlos, no reinventar):
-  `showToast(msg, 'success'|'error')`, `showLoader(msg)` / `hideLoader()`, `showConfirm(icono, titulo, msg, textoOk, callback)` (no usar `alert`/`confirm` nativos), `convertToJpeg(file)` (máx 1200 px, JPEG 0.88, fondo blanco), `openPhotoViewer(imgs, idx, opciones)` (carrusel: flechas, deslizar, teclado; `opciones.miniaturas` y `opciones.accion = {texto(i), hacer(i)}` para un botón bajo la foto, como "Elegir esta foto" en Subir una caja; cerrar con `cerrarVisor()`).
+  `showToast(msg, 'success'|'error')`, `showLoader(msg)` / `hideLoader()`, `showConfirm(icono, titulo, msg, textoOk, callback, otra)` (`otra` opcional = `{texto, hacer}`, segunda acción) (no usar `alert`/`confirm` nativos), `convertToJpeg(file)` (máx 1200 px, JPEG 0.88, fondo blanco), `openPhotoViewer(imgs, idx, opciones)` (carrusel: flechas, deslizar, teclado; `opciones.miniaturas` y `opciones.accion = {texto(i), hacer(i)}` para un botón bajo la foto, como "Elegir esta foto" en Subir una caja; cerrar con `cerrarVisor()`).
 - **Modales**: `<div class="modal-overlay" id="xModal"><div class="modal-box" onclick="event.stopPropagation()">…`; abrir con `.classList.add('open')` + `document.body.style.overflow='hidden'`; cerrar y llamar `checkAndRestoreScroll()`. **Todo modal nuevo debe añadirse al array `modalIds` de `checkAndRestoreScroll()`.**
 - **Agregar una pestaña al admin** toca 5 lugares: tarjeta en `#homeScreen`, botón en `#tabsBar`, el array de orden dentro de `switchTab()` (debe coincidir con el orden de los botones), el `<div class="tab-content" id="tab-x">` y la llamada al loader en `switchTab()`.
 - Secciones de `config` pueden ser string u objeto: siempre `var id = typeof s==='object' ? s.id : s;` (ídem `label`).

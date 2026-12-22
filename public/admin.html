@@ -207,6 +207,7 @@
   .confirm-msg { font-size:0.88rem; color:#666; line-height:1.5; margin-bottom:22px; }
   .confirm-actions { display:flex; gap:10px; justify-content:center; }
   .confirm-cancel { padding:11px 24px; border-radius:50px; border:2px solid #e0d5f5; background:white; color:#666; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.9rem; cursor:pointer; }
+  .confirm-otra { margin-top:14px; padding:8px 12px; border:none; background:none; color:#b71c1c; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.85rem; text-decoration:underline; cursor:pointer; }
   .confirm-ok { padding:11px 24px; border-radius:50px; border:none; background:linear-gradient(135deg,#e53935,#b71c1c); color:white; font-family:'Nunito',sans-serif; font-weight:900; font-size:0.9rem; cursor:pointer; }
 
   .spinner { display:inline-block; width:14px; height:14px; border:2.5px solid rgba(255,255,255,0.4); border-top-color:white; border-radius:50%; animation:spin 0.7s linear infinite; vertical-align:middle; }
@@ -948,6 +949,7 @@
       <button class="confirm-cancel" onclick="closeConfirm()">Cancelar</button>
       <button class="confirm-ok" id="confirmOkBtn">Eliminar</button>
     </div>
+    <button class="confirm-otra" id="confirmOtraBtn" style="display:none"></button>
   </div>
 </div>
 
@@ -1358,13 +1360,18 @@ function accionVisor() {
 // ---- CUSTOM CONFIRM ----
 var confirmCallback = null;
 
-function showConfirm(icon, title, msg, okLabel, cb) {
+// otra (opcional) = {texto, hacer}: una segunda accion, debajo de los botones
+function showConfirm(icon, title, msg, okLabel, cb, otra) {
   document.getElementById('confirmIcon').textContent = icon;
   document.getElementById('confirmTitle').textContent = title;
   document.getElementById('confirmMsg').textContent = msg;
   var okBtn = document.getElementById('confirmOkBtn');
   okBtn.textContent = okLabel || 'Confirmar';
   confirmCallback = cb;
+  var otraBtn = document.getElementById('confirmOtraBtn');
+  otraBtn.style.display = otra ? '' : 'none';
+  otraBtn.textContent = otra ? otra.texto : '';
+  otraBtn.onclick = otra ? function(){ closeConfirm(); otra.hacer(); } : null;
   document.getElementById('confirmOverlay').classList.add('open');
 }
 
@@ -4633,7 +4640,8 @@ async function saveVenta() {
         ganancia_mia: parseFloat(document.getElementById('vtGananciaMia').value)||0,
         ganancia_vendedor: comision,
         fecha_venta: document.getElementById('vtFecha').value,
-        notas: document.getElementById('vtNotas').value.trim()
+        notas: document.getElementById('vtNotas').value.trim(),
+        producto_copia: p // para poder regresarlo al catalogo si se elimina la venta
       };
       var ventaRes = await db.from('ventas').insert(ventaPayload).select().single();
       if (ventaRes.error) throw ventaRes.error;
@@ -4756,16 +4764,26 @@ async function marcarComisionPagada(ventaId, skipReload) {
 }
 
 function deleteVenta(id) {
-  showConfirm('🗑️','Eliminar venta','Se eliminara este registro de cuenta por cobrar y todos sus abonos. Esto no afecta el catalogo.','Si, eliminar', async function(){
-    showLoader('Eliminando...');
-    try {
-      var res = await db.from('ventas').delete().eq('id',id);
-      if (res.error) throw res.error;
-      showToast('Venta eliminada','success');
-      await loadCobros();
-    } catch(e) { showToast('Error: '+e.message,'error'); }
-    finally { hideLoader(); }
-  });
+  var v = allVentas.find(function(x){return x.id===id;});
+  if (!v) return;
+  var abonado = ventaAbonado(v);
+  showConfirm('🗑️','Eliminar venta','Se eliminará esta venta'+(abonado>0?' y sus abonos (Q'+abonado.toFixed(2)+')':'')+'. ¿El producto regresa al catálogo?',
+    'Sí, regresarlo', function(){ eliminarVenta(id, true); },
+    {texto:'No, solo eliminar la venta', hacer:function(){ eliminarVenta(id, false); }});
+}
+
+// La funcion eliminar_venta de la BD hace todo junto: o se elimina y regresa, o no cambia nada
+async function eliminarVenta(id, regresar) {
+  showLoader('Eliminando...');
+  try {
+    var res = await db.rpc('eliminar_venta', {p_venta: id, p_regresar: regresar});
+    if (res.error) throw res.error;
+    if (regresar) await loadAll();
+    await loadCobros();
+    showToast(res.data==='borrador' ? 'Venta eliminada. El producto regresó oculto: revísalo y publícalo en Mis productos'
+      : regresar ? 'Venta eliminada. El producto regresó al catálogo' : 'Venta eliminada','success');
+  } catch(e) { showToast('Error: '+e.message,'error'); }
+  finally { hideLoader(); }
 }
 
 // ── ABONOS ────────────────────────────────────────────────────────

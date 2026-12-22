@@ -71,6 +71,62 @@ test('producto de Compras sugiere su comision y la ultima unidad sale del catalo
   expect(db.t.productos.some(p => p.codigo === 'C1')).toBe(false);
 });
 
+async function venderYAbrirEliminar(page, codigo) {
+  await entrar(page, 'Mis productos');
+  await vender(page, codigo);
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await page.locator('#vtMontoTotal').fill('500');
+  await page.locator('#vtAbonoInicial').fill('50');
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  await page.locator('.tab', { hasText: 'Cobros' }).click();
+  await abrirEliminar(page, codigo);
+  await expect(page.locator('#confirmMsg')).toContainText('Q50.00');
+}
+async function abrirEliminar(page, codigo) {
+  await venta(page, codigo).locator('.compras-card-head').click();
+  await venta(page, codigo).getByRole('button', { name: 'Eliminar venta' }).click();
+}
+
+test('eliminar venta: la ultima unidad regresa igual al catalogo y ligada a su compra', async ({ page, db }) => {
+  const antes = { ...db.t.productos.find(p => p.codigo === 'C1') };
+  await venderYAbrirEliminar(page, 'C1');
+  expect(db.t.productos.some(p => p.codigo === 'C1')).toBe(false);
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('regresó al catálogo');
+  await expect(venta(page, 'C1')).toHaveCount(0);
+  expect(db.t.productos.find(p => p.codigo === 'C1')).toEqual(antes);
+  expect(db.t.factura_productos[0].producto_id).toBe(antes.id);
+  expect(db.t.abonos).toEqual([]);
+  await page.locator('.tab', { hasText: 'Productos' }).click();
+  await expect(tarjeta(page, 'C1')).toBeVisible();
+});
+
+test('eliminar venta: si quedaban unidades, solo suma una', async ({ page, db }) => {
+  await venderYAbrirEliminar(page, 'D1');
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('regresó al catálogo');
+  expect(db.t.productos.filter(p => p.codigo === 'D1').map(p => p.existencias)).toEqual([2]);
+});
+
+test('eliminar venta: "solo eliminar" no toca el catalogo y cancelar no hace nada', async ({ page, db }) => {
+  await venderYAbrirEliminar(page, 'C1');
+  await page.locator('#confirmOverlay').getByRole('button', { name: 'Cancelar' }).click();
+  expect(db.t.ventas.some(v => v.codigo === 'C1')).toBe(true);
+  await venta(page, 'C1').getByRole('button', { name: 'Eliminar venta' }).click();
+  await page.locator('#confirmOtraBtn').click();
+  await expect(venta(page, 'C1')).toHaveCount(0);
+  expect(db.t.productos.some(p => p.codigo === 'C1')).toBe(false);
+});
+
+test('eliminar venta antigua sin copia: el producto regresa oculto para revisarlo', async ({ page, db }) => {
+  await entrar(page, 'Cobros');
+  await abrirEliminar(page, 'EN-CERO');
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#toast')).toContainText('oculto');
+  expect(db.t.productos.find(p => p.codigo === 'EN-CERO')).toMatchObject({ marca: 'Puma', talla: '38', disponible: false, existencias: 1 });
+});
+
 test('venta sin vendedora guarda comision 0', async ({ page, db }) => {
   await entrar(page, 'Mis productos');
   await vender(page, 'D1');

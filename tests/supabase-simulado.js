@@ -28,6 +28,9 @@ const ESQUEMA = (() => {
       .filter(([linea, col]) => col !== 'CONSTRAINT' && !linea.includes('GENERATED ALWAYS'))
       .map(([, col]) => col);
   }
+  for (const [, tabla, col] of sql.matchAll(/ALTER TABLE public\.(\w+) ADD COLUMN IF NOT EXISTS (\w+)/g)) {
+    if (!tablas[tabla].includes(col)) tablas[tabla].push(col);
+  }
   return tablas;
 })();
 
@@ -106,6 +109,28 @@ async function simular(context) {
     return responde(200, cajaId);
   }
 
+  // Igual que la funcion SQL eliminar_venta (la de verdad se ensaya aparte, en Postgres)
+  function eliminarVenta({ p_venta, p_regresar }, responde) {
+    const t = db.t, v = t.ventas.find(x => x.id === p_venta);
+    if (!v) return responde(400, { code: 'P0001', message: 'Esta venta ya no existe' });
+    let accion = 'eliminada';
+    if (p_regresar) {
+      let p = t.productos.find(x => x.id === (v.producto_id || (v.producto_copia || {}).id));
+      if (p) { p.existencias++; accion = 'sumado'; }
+      else {
+        accion = v.producto_copia ? 'creado' : 'borrador';
+        const [marca, ...talla] = v.descripcion.split(' ');
+        p = v.producto_copia ? { ...v.producto_copia, existencias: 1 }
+          : { id: crypto.randomUUID(), seccion: v.seccion, marca, talla: talla.join(' '), codigo: v.codigo, descripcion: '', genero: '', precio: String(v.monto_total), precio_interno: v.monto_total, propietario: v.propietario, imagenes: v.imagen ? [v.imagen] : [], disponible: false, pendiente_llegada: false, existencias: 1, created_at: new Date().toISOString() };
+        t.productos.push(p);
+      }
+      t.factura_productos.filter(f => f.id === v.factura_producto_id && !f.producto_id).forEach(f => { f.producto_id = p.id; });
+    }
+    t.ventas = t.ventas.filter(x => x !== v);
+    t.abonos = t.abonos.filter(a => a.venta_id !== p_venta);
+    return responde(200, accion);
+  }
+
   // Tiendas: Puma solo tiene algunas vistas, como en la realidad
   await context.route(/https:\/\/(images\.puma\.com|assets\.adidas\.com|nb\.scene7\.com)\//, r => {
     const hay = !/images\.puma\.com/.test(r.request().url()) || /\/(sv0[1-4]|bv|mod01)\//.test(r.request().url());
@@ -151,6 +176,7 @@ async function simular(context) {
       if (!esAdmin) return denegado();
       if (fn === 'crear_vendedor') { const v = { id: crypto.randomUUID(), nombre: a.p_nombre, telefono: a.p_telefono, usuario: a.p_usuario, pin: a.p_pin, activo: true }; db.t.vendedores.push(v); return responde(200, v.id); }
       if (fn === 'guardar_caja_importada') return guardarCaja(a, responde);
+      if (fn === 'eliminar_venta') return eliminarVenta(a, responde);
       return responde(404, { message: 'funcion no simulada: ' + fn });
     }
 
@@ -188,7 +214,11 @@ async function simular(context) {
         if (previa) { Object.assign(previa, datos); filas = [previa]; }
         else { const f = { ...(columnas.includes('id') ? { id: crypto.randomUUID() } : {}), created_at: new Date().toISOString(), ...(tabla === 'importaciones' ? { version: 1, estado: 'borrador' } : {}), ...datos }; db.t[tabla].push(f); filas = [f]; }
       } else if (metodo === 'PATCH') filas.forEach(f => Object.assign(f, datos));
-      else if (metodo === 'DELETE') db.t[tabla] = db.t[tabla].filter(f => !filas.includes(f));
+      else if (metodo === 'DELETE') {
+        db.t[tabla] = db.t[tabla].filter(f => !filas.includes(f));
+        // ON DELETE SET NULL: la venta y la compra quedan sin producto
+        if (tabla === 'productos') for (const o of [...db.t.ventas, ...db.t.factura_productos]) if (filas.some(f => f.id === o.producto_id)) o.producto_id = null;
+      }
       if (!(req.headers().prefer || '').includes('return=representation')) return responde(metodo === 'POST' ? 201 : 204);
     }
 
