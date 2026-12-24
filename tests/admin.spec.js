@@ -301,6 +301,43 @@ test('crear vendedora y que pueda entrar al portal', async ({ page }) => {
   await expect(page.locator('#welcomeMsg')).toContainText('Carla');
 });
 
+test('seccion nueva: se crea solo con el nombre, acepta productos y sale en las tres paginas', async ({ page, db }) => {
+  await entrar(page, 'Secciones y marcas');
+  await page.locator('#newSeccionLabel').fill('Ropa de Niño');
+  await page.locator('#newSeccionLabel ~ button').click();
+  await expect(page.locator('#seccionesList')).toContainText('Ropa de Niño (ropa_de_nino)');
+  await page.locator('#newSeccionLabel').fill('ROPA de niño');
+  await page.locator('#newSeccionLabel ~ button').click();
+  await expect(page.locator('#toast')).toContainText('ya existe');
+
+  await page.locator('.tab', { hasText: 'Productos' }).click();
+  await page.evaluate(() => openProductModal());
+  await page.locator('#fSeccion').selectOption('ropa_de_nino');
+  await page.locator('#fCodigo').fill('NINO1');
+  await page.locator('#imgInput').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG });
+  await page.evaluate(() => saveProduct());
+  await expect(tarjeta(page, 'NINO1')).toBeVisible();
+  expect(db.ultima('productos', 'POST').seccion).toBe('ropa_de_nino');
+
+  await page.locator('.tab', { hasText: 'Secciones' }).click();
+  const quitar = nombre => page.locator('#seccionesList .tag-item', { hasText: nombre }).locator('button').click();
+  await quitar('Ropa de Niño'); // tiene productos: no se puede
+  await expect(page.locator('#toast')).toContainText('tiene 1 producto');
+  await quitar('Ofertas');
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#seccionesList')).not.toContainText('Ofertas');
+  expect(JSON.parse(db.t.config.find(c => c.clave === 'secciones').valor).map(s => s.id)).toEqual(['dama', 'caballero', 'perfumes', 'otras', 'ropa_de_nino']);
+
+  db.t.productos.find(p => p.codigo === 'NINO1').disponible = true;
+  await page.goto('/');
+  await expect(page.locator('#sectionFilters')).toContainText('Ropa de Niño');
+  await page.goto('/vendedor.html');
+  await page.locator('#loginUsuario').fill('ana');
+  await page.locator('#loginPin').fill('1234');
+  await page.getByRole('button', { name: 'Ingresar' }).click();
+  await expect(page.locator('#sectionFilters')).toContainText('Ropa de Niño (1)');
+});
+
 test('guardar la configuracion del negocio', async ({ page, db }) => {
   await entrar(page, 'Configuracion');
   await page.locator('#cfgNombre').fill('Otro Nombre');

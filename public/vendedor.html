@@ -124,6 +124,7 @@ var THEMES = {
   'all':       {from:'#7b2ff7',to:'#f953c6'}
 };
 
+// Respaldo: las secciones reales se leen de config (init)
 var SECCIONES = [
   {id:'dama', label:'Dama'},
   {id:'caballero', label:'Caballero'},
@@ -149,6 +150,8 @@ function clearSession() {
 function logout() {
   clearSession();
   vendedorActual = null;
+  allProducts = [];
+  document.getElementById('productsGrid').innerHTML = '';
   document.getElementById('mainContent').style.display = 'none';
   document.getElementById('loginWrap').style.display = 'flex';
   document.getElementById('logoutBtn').style.display = 'none';
@@ -174,14 +177,16 @@ async function doLogin() {
   btn.textContent = 'Verificando...';
 
   try {
-    var res = await db.rpc('validar_vendedor', { p_usuario: usuario, p_pin: pin });
+    var res = await db.rpc('entrar_vendedor', { p_usuario: usuario, p_pin: pin });
     if (res.error) throw res.error;
-    if (!res.data || !res.data.length) {
-      errBox.textContent = 'Usuario o PIN incorrecto';
+    if (res.data.estado !== 'ok') {
+      errBox.textContent = res.data.estado === 'bloqueado'
+        ? 'Demasiados intentos. Espera ' + res.data.minutos + (res.data.minutos === 1 ? ' minuto' : ' minutos') + ' o pide que te cambien el PIN.'
+        : 'Usuario o PIN incorrecto';
       errBox.style.display = 'block';
       return;
     }
-    vendedorActual = res.data[0];
+    vendedorActual = { id: res.data.id, nombre: res.data.nombre, token: res.data.token };
     saveSession(vendedorActual);
     showMain();
   } catch(e) {
@@ -213,7 +218,15 @@ function showMain() {
 async function loadProducts() {
   document.getElementById('productsGrid').innerHTML = '<div class="loading">Cargando productos...</div>';
   try {
-    var res = await db.rpc('get_vendedor_productos');
+    // La base solo responde con el token que dio al entrar (dura 12 horas)
+    var res = await db.rpc('productos_vendedor', { p_token: vendedorActual.token });
+    if (res.error && res.error.message === 'sesion_vencida') {
+      logout();
+      var errBox = document.getElementById('loginError');
+      errBox.textContent = 'Tu sesion vencio. Ingresa de nuevo.';
+      errBox.style.display = 'block';
+      return;
+    }
     if (res.error) throw res.error;
     allProducts = res.data || [];
     buildFilters();
@@ -323,13 +336,18 @@ function buildCard(p) {
 
 // ── INIT ──────────────────────────────────────────────────────────────────
 (async function init() {
-  var cfgRes = await db.from('config').select('*').eq('clave','nombre');
-  if (!cfgRes.error && cfgRes.data.length) {
-    document.getElementById('headerTitle').textContent = cfgRes.data[0].valor + ' - Vendedores';
-  }
+  var cfgRes = await db.from('config').select('*').in('clave',['nombre','secciones']);
+  (cfgRes.data || []).forEach(function(c) {
+    if (c.clave === 'nombre') document.getElementById('headerTitle').textContent = c.valor + ' - Vendedores';
+    if (c.clave === 'secciones') {
+      var lista = JSON.parse(c.valor).map(function(s){ return typeof s==='object' ? s : {id:s, label:s}; });
+      if (lista.length) SECCIONES = lista;
+    }
+  });
+  if (vendedorActual) { if (allProducts.length) buildFilters(); return; } // entro mientras cargaba
 
   var saved = loadSession();
-  if (saved && saved.id) {
+  if (saved && saved.token) {
     vendedorActual = saved;
     showMain();
   }

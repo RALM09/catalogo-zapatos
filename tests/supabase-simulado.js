@@ -9,7 +9,6 @@ const base = require('@playwright/test');
 
 const COLUMNAS_PUBLICAS = ['id', 'seccion', 'marca', 'talla', 'codigo', 'descripcion', 'genero', 'precio', 'imagenes', 'disponible', 'created_at'];
 const CLAVES_PUBLICAS = ['secciones', 'marcas', 'nombre', 'subtitulo', 'footer_texto', 'whatsapp'];
-const SECCIONES = ['dama', 'caballero', 'perfumes', 'otras', 'ofertas'];
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 // Credenciales inventadas, solo existen en estas pruebas
@@ -68,7 +67,7 @@ function datosIniciales() {
 }
 
 async function simular(context) {
-  const db = { t: datosIniciales(), escrituras: [], lecturasAnon: [], archivos: [], borrados: [], guardadas: [], fallarGuardado: false };
+  const db = { t: datosIniciales(), escrituras: [], lecturasAnon: [], archivos: [], borrados: [], guardadas: [], fallarGuardado: false, sesiones: {} };
   db.t.cajas.push({ id: id(14), nombre: 'caja #1 vieja', fecha: '2026-01-01', flete_dolares: 175, tipo_cambio: 7.92, total_productos: 1, notas: '' });
   db.t.ventas.push({ ...db.t.ventas[0], id: id(42), codigo: 'JR4944', seccion: 'caballero', vendedora: '', vendedor_id: null, descripcion: 'Adidas 40' });
 
@@ -171,8 +170,19 @@ async function simular(context) {
     const ruta = url.pathname.replace('/rest/v1/', '');
     if (ruta.startsWith('rpc/')) {
       const fn = ruta.slice(4), a = req.postDataJSON() || {};
-      if (fn === 'validar_vendedor') return responde(200, db.t.vendedores.filter(v => v.usuario === a.p_usuario && v.pin === a.p_pin && v.activo).map(v => ({ id: v.id, nombre: v.nombre })));
-      if (fn === 'get_vendedor_productos') return responde(200, db.t.productos.map(p => ({ id: p.id, codigo: p.codigo, marca: p.marca, descripcion: p.descripcion, talla: p.talla, seccion: p.seccion, genero: p.genero, imagenes: p.imagenes, disponible: p.disponible, pendiente_llegada: p.pendiente_llegada, precio_venta: p.precio_interno })));
+      if (fn === 'entrar_vendedor') { // el tiempo de bloqueo se ensaya aparte, en Postgres
+        const v = db.t.vendedores.find(x => x.usuario === a.p_usuario && x.activo);
+        if (!v) return responde(200, { estado: 'incorrecto' });
+        v.fallos = v.fallos || 0;
+        if (v.fallos < 5 && v.pin !== a.p_pin) v.fallos++;
+        if (v.fallos >= 5) return responde(200, { estado: 'bloqueado', minutos: 15 });
+        if (v.pin !== a.p_pin) return responde(200, { estado: 'incorrecto' });
+        v.fallos = 0;
+        const token = crypto.randomUUID(); db.sesiones[token] = v.id;
+        return responde(200, { estado: 'ok', token, id: v.id, nombre: v.nombre });
+      }
+      if (fn === 'productos_vendedor' && !db.t.vendedores.some(v => v.activo && v.id === db.sesiones[a.p_token])) return responde(400, { code: 'P0001', message: 'sesion_vencida' });
+      if (fn === 'productos_vendedor') return responde(200, db.t.productos.map(p => ({ id: p.id, codigo: p.codigo, marca: p.marca, descripcion: p.descripcion, talla: p.talla, seccion: p.seccion, genero: p.genero, imagenes: p.imagenes, disponible: p.disponible, pendiente_llegada: p.pendiente_llegada, precio_venta: p.precio_interno })));
       if (!esAdmin) return denegado();
       if (fn === 'crear_vendedor') { const v = { id: crypto.randomUUID(), nombre: a.p_nombre, telefono: a.p_telefono, usuario: a.p_usuario, pin: a.p_pin, activo: true }; db.t.vendedores.push(v); return responde(200, v.id); }
       if (fn === 'guardar_caja_importada') return guardarCaja(a, responde);
@@ -207,7 +217,7 @@ async function simular(context) {
       const datos = Array.isArray(cuerpo) ? cuerpo[0] : cuerpo;
       const ajena = datos && Object.keys(datos).find(c => !columnas.includes(c));
       if (ajena) return responde(400, { code: 'PGRST204', message: `la columna ${tabla}.${ajena} no existe o no se puede escribir` });
-      if (tabla === 'productos' && datos && datos.seccion !== undefined && !SECCIONES.includes(datos.seccion)) return responde(400, { code: '23514', message: 'productos_seccion_check' });
+      if (tabla === 'productos' && datos && datos.seccion !== undefined && !/^[a-z0-9_]+$/.test(datos.seccion)) return responde(400, { code: '23514', message: 'productos_seccion_check' });
       db.escrituras.push({ metodo, tabla, datos });
       if (metodo === 'POST') {
         const clave = url.searchParams.get('on_conflict'), previa = clave && db.t[tabla].find(f => f[clave] === datos[clave]);

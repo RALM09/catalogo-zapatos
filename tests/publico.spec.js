@@ -215,4 +215,30 @@ test('portal de vendedoras: PIN incorrecto, vendedora inactiva y acceso correcto
   await expect(page.locator('.product-card')).toHaveCount(4);
   await expect(page.locator('.product-card').first()).toContainText('Q777');
   expect(db.escrituras).toEqual([]);
+
+  await page.reload(); // la sesion se conserva
+  await expect(page.locator('.product-card')).toHaveCount(4);
+  db.sesiones = {}; // vencio, o le cambiaron el PIN
+  await page.reload();
+  await expect(page.locator('#loginError')).toContainText('Tu sesion vencio');
+  await expect(page.locator('.product-card')).toHaveCount(0);
+});
+
+test('portal de vendedoras: 5 PIN equivocados bloquean, aunque despues sea el correcto', async ({ page }) => {
+  await page.goto('/vendedor.html');
+  await page.locator('#loginUsuario').fill('ana');
+  for (const [pin, aviso] of [...Array(4).fill(['0000', 'Usuario o PIN incorrecto']), ['0000', 'Espera 15 minutos'], ['1234', 'Espera 15 minutos']]) {
+    await page.locator('#loginPin').fill(pin);
+    await page.getByRole('button', { name: 'Ingresar' }).click();
+    await expect(page.locator('#loginBtn')).toBeEnabled();
+    await expect(page.locator('#loginError')).toContainText(aviso);
+  }
+  await expect(page.locator('#mainContent')).toBeHidden();
+});
+
+test('portal de vendedoras: una sesion guardada de la version anterior pide entrar de nuevo', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('vendedor', JSON.stringify({ id: 'x', nombre: 'Ana' })));
+  await page.goto('/vendedor.html');
+  await expect(page.locator('#headerTitle')).toContainText('Tienda de Prueba');
+  await expect(page.locator('#loginWrap')).toBeVisible();
 });

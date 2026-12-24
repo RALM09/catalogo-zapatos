@@ -13,7 +13,7 @@ Moneda de venta: **quetzales (Q)**. Compras en **dólares ($)** convertidas con 
 | Página | Para quién | Acceso |
 |---|---|---|
 | `public/index.html` | Clientes (catálogo público) | Sin login (anon key) |
-| `public/vendedor.html` | Vendedoras | usuario + PIN vía RPC `validar_vendedor`; "sesión" en `sessionStorage` |
+| `public/vendedor.html` | Vendedoras | usuario + PIN vía RPC `entrar_vendedor`; token de 12 horas en `sessionStorage` |
 | `public/admin.html` | Dueña / administración | Supabase Auth (email + contraseña) |
 
 Personas del negocio: **Miriam** (administradora; saludo "Hola, Miriam" hardcodeado) y **Raul** (co-propietario de parte de la mercadería). En BD `propietario ∈ {'Miriam','Raul'}` (sin tilde).
@@ -53,6 +53,8 @@ sql/aplicados/           Historial de scripts ya ejecutados en producción
   05_nombres_productos_sin_nombre.sql  Nombre a 29 productos sin marca ni nombre (datos; aplicado y verificado el 2026-12-20)
   06_recuperar_guess_woman.sql       Regresó al catálogo el 32051LF (datos; aplicado y verificado el 2026-12-22)
   07_eliminar_venta_regresa_producto.sql  ventas.producto_copia y RPC eliminar_venta (aplicado y verificado el 2026-12-22)
+  08_secciones_y_acceso_vendedoras.sql  Secciones libres, sesión e intentos de PIN (aplicado y verificado el 2026-12-23)
+  (pendiente) 09_cerrar_acceso_viejo_vendedoras.sql: DESPUÉS de publicar la página que usa entrar_vendedor
 sql/antiguos/            Scripts de la primera versión, DESACTUALIZADOS (no ejecutar)
 sql/LEEME.md             Guía de la carpeta para el usuario
 tests/admin.spec.js      Pruebas del admin (login, ventas, comisiones, fotos, compras, vendedoras, config)
@@ -77,9 +79,9 @@ README.md                Guía de instalación v2 (DESACTUALIZADA)
 - Lazy loading con `IntersectionObserver` (tarjetas + `data-src` en imágenes). Modal con carrusel y swipe.
 
 ### `vendedor.html` — portal de vendedoras
-- Login: `db.rpc('validar_vendedor', {p_usuario, p_pin})` → guarda el registro en `sessionStorage['vendedor']`.
-- Lista: `db.rpc('get_vendedor_productos')` → muestra `precio_venta` y estado (Publicado / Agotado / 📦 Pendiente). Nunca costos ni ganancias.
-- `SECCIONES` y `THEMES` hardcodeados (no lee `config.secciones`).
+- Login: `db.rpc('entrar_vendedor', {p_usuario, p_pin})` → `{estado: 'ok'|'incorrecto'|'bloqueado', minutos, token, id, nombre}`; se guarda en `sessionStorage['vendedor']`. Al 5.º PIN equivocado seguido la base bloquea a esa vendedora 15 min (luego 30, 45 y 60); cambiarle el PIN en el admin la desbloquea y cierra sus sesiones.
+- Lista: `db.rpc('productos_vendedor', {p_token})` → muestra `precio_venta` y estado (Publicado / Agotado / 📦 Pendiente). Nunca costos ni ganancias. Sin sesión vigente responde el error `sesion_vencida` y la página vuelve al login.
+- Secciones leídas de `config.secciones` (`SECCIONES` es solo el respaldo); `THEMES` hardcodeado.
 
 ### `admin.html` — "Subir una caja" (módulo CAJA RAPIDA, prefijo `cr`)
 Wizard a pantalla completa (`#crPantalla`), sin costo y todo en el navegador: caja → compras → revisar producto por producto → guardar todo. Los productos se pueden ver por compra (`crFiltroCompra`).
@@ -128,12 +130,13 @@ Columnas que el código lee/escribe:
 - **abonos**: `id`, `venta_id`, `monto`, `fecha`, `notas` (se eliminan con la venta).
 - **clientes**: `id`, `nombre`, `telefono`.
 - **vendedores**: `id`, `nombre`, `telefono`, `usuario` (único, en minúsculas), `activo`, `created_at`. `pin_hash` (bcrypt); el PIN solo se maneja vía RPC.
-- **RPC**: `validar_vendedor(p_usuario, p_pin)`, `get_vendedor_productos()`, `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`, `guardar_caja_importada(p_importacion, p_datos)`, `eliminar_venta(p_venta, p_regresar)`.
+- **sesiones_vendedor** (script 08): `token_hash`, `vendedor_id`, `expira`. Nadie la lee directo, solo las RPC. `vendedores` también tiene `intentos_fallidos` y `bloqueado_hasta`.
+- **RPC**: `entrar_vendedor(p_usuario, p_pin)`, `productos_vendedor(p_token)` (las viejas `validar_vendedor` y `get_vendedor_productos` se eliminan con el script 09), `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`, `guardar_caja_importada(p_importacion, p_datos)`, `eliminar_venta(p_venta, p_regresar)`.
 - **Storage**: bucket público `imagenes-productos`. Nombres `<Date.now()>_<i>.jpg` (o `<Date.now()>_cp_<i>.jpg` desde Compras). Para borrar se usa el último segmento de la URL pública.
 - **Seguridad** (el frontend solo usa la anon key; RLS filtra filas, GRANT por columna filtra columnas):
   - `authenticated` → acceso total a todo. Es decir, **cualquier cuenta registrada es admin**: el registro público debe estar cerrado (Supabase → Authentication → Sign In / Providers → "Allow new users to sign up" = OFF). Cerrado y verificado el 2026-12-19 (`/auth/v1/settings` → `disable_signup: true`); 1 solo usuario existente.
   - Si hay sesión de admin abierta en el navegador, `index.html` y `vendedor.html` consultan como `authenticated`, no como `anon` (misma sesión en localStorage): no quitarle permisos que esas páginas usan.
-  - Portal de vendedoras → RPC `SECURITY DEFINER` (ignoran RLS y grants). `get_vendedor_productos` devuelve `precio_venta = COALESCE(precio_interno, precio_vendedor de la última compra)`.
+  - Portal de vendedoras → RPC `SECURITY DEFINER` (ignoran RLS y grants). `productos_vendedor` devuelve `precio_venta = COALESCE(precio_interno, precio_vendedor de la última compra)`.
   - `anon` (aplicado con `01_seguridad_inmediata.sql`): solo SELECT en `productos` y `config`; en `config` solo ve las claves `secciones, marcas, nombre, subtitulo, footer_texto, whatsapp`; no ejecuta `crear_vendedor` ni `actualizar_pin_vendedor`; nada en las demás tablas.
   - `anon` en `productos` (aplicado con `03_seguridad_catalogo_publico.sql`): solo las 11 columnas de `COLUMNAS_PUBLICAS`; un `select('*')`, filtrar u ordenar por costo responde 401. Verificado en producción el 2026-12-20; el asesor de seguridad de Supabase queda sin avisos críticos.
 
@@ -228,15 +231,14 @@ Objetivo del usuario: dejar el Excel y centralizar todo en el sistema. No subir 
 
 ## 9. Deuda técnica / problemas conocidos
 
-- `get_vendedor_productos` puede llamarse con la anon key sin login (la sesión de vendedora es solo `sessionStorage`). Expone el precio de vendedora (`precio_interno`) y productos no publicados, no costos. `validar_vendedor` no limita intentos de PIN.
-- **Secciones nuevas no funcionan**: Mantenimiento deja crearlas, pero `productos_seccion_check` en la BD solo acepta `dama, caballero, perfumes, otras, ofertas`; guardar un producto en otra sección falla.
+- Secciones nuevas (desde el script 08 aceptan productos): se crean solo con el nombre (el id sale de él) y se tratan como calzado (talla, comisión de zapatos, sin género). No se puede quitar una sección con productos.
 - **23 ventas antiguas con vendedora y comisión en Q0** (al 2026-12-19, 6 de ellas marcadas como pagadas), de cuando el sistema ponía 0 a los productos sin compra vinculada. El código ya está corregido; los datos no se han tocado, pendiente de que el usuario indique los montos.
 - **Fechas antiguas con un día de más** por el error de UTC (código corregido el 2026-12-19, datos sin tocar): 13 ventas y 47 abonos creados después de las 6 pm con fecha del día siguiente. `comision_pagada_fecha` también pudo afectarse, pero no hay hora registrada para comprobarlo.
 - Registrar una venta son 3-4 llamadas separadas (venta, abono, producto) sin transacción.
 - Al vender la última unidad se borra el producto y sus fotos quedan en Storage. **La portada la sigue usando `ventas.imagen`**: cualquier limpieza debe excluirla. Al 2026-12-19: 675 archivos (35 MB), 220 sin uso (10 MB), 58 usados solo por ventas. A la inversa, `deleteProduct` borra las fotos aunque una venta las use.
 - Las fotos se suben con caché de 1 hora (`cacheControl` por defecto) aunque el nombre es único y nunca cambian.
 - `.sql` antiguos y `README.md` desactualizados (el README menciona `WA_NUMBER`, que ya no existe).
-- `removeSeccion` / `removeMarca` usan `confirm()` nativo en vez de `showConfirm` y dejan quitar marcas/secciones que tienen productos (probablemente así `config.marcas` quedó en `["Nike"]`, corregido el 2026-12-19; los selects de marca del admin solo ofrecen lo que esté en `config.marcas`).
+- `removeMarca` usa `confirm()` nativo en vez de `showConfirm` y deja quitar marcas que tienen productos (probablemente así `config.marcas` quedó en `["Nike"]`, corregido el 2026-12-19; los selects de marca del admin solo ofrecen lo que esté en `config.marcas`).
 - "Hola, Miriam" y los propietarios Miriam/Raul hardcodeados (HTML, selects, CHECK en BD).
 - Credenciales de Supabase y `THEMES` duplicados en los 3 HTML.
 

@@ -470,7 +470,6 @@
       <h3>Secciones del catalogo</h3>
       <div class="tag-list" id="seccionesList"></div>
       <div class="add-tag-row">
-        <input type="text" class="add-tag-input" id="newSeccionId" placeholder="ID (ej: ropa)">
         <input type="text" class="add-tag-input" id="newSeccionLabel" placeholder="Nombre (ej: Ropa)">
         <button class="btn btn-primary" onclick="addSeccion()">Agregar</button>
       </div>
@@ -2059,23 +2058,28 @@ function renderMantenimiento() {
 }
 
 function addSeccion() {
-  var id = document.getElementById('newSeccionId').value.trim().toLowerCase().replace(/\s+/g,'_');
-  var label = document.getElementById('newSeccionLabel').value.trim();
-  if(!id||!label){showToast('Completa el ID y nombre','error');return;}
+  var label = document.getElementById('newSeccionLabel').value.trim().replace(/[<>"&]/g,'');
+  // "Ropa de Niño" -> ropa_de_nino (la BD solo acepta minusculas, numeros y _)
+  var id = label.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+  if(!id){showToast('Escribe el nombre de la seccion','error');return;}
+  if(id==='all'){showToast('Usa otro nombre para la seccion','error');return;}
   if(secciones.find(function(s){return (typeof s==='object'?s.id:s)===id;})){showToast('Esa seccion ya existe','error');return;}
   secciones.push({id:id,label:label});
-  document.getElementById('newSeccionId').value='';
   document.getElementById('newSeccionLabel').value='';
   saveConfigItem('secciones', JSON.stringify(secciones));
   buildSeccionFilter();
   renderMantenimiento();
 }
 function removeSeccion(i) {
-  if(!confirm('Quitar esta seccion?')) return;
-  secciones.splice(i,1);
-  saveConfigItem('secciones', JSON.stringify(secciones));
-  buildSeccionFilter();
-  renderMantenimiento();
+  var s = secciones[i], id = typeof s==='object'?s.id:s, label = typeof s==='object'?s.label:s;
+  var n = allProducts.filter(function(p){return p.seccion===id;}).length;
+  if(n){showToast('No se puede quitar: "'+label+'" tiene '+n+(n===1?' producto':' productos')+'. Cambialos de seccion primero','error');return;}
+  showConfirm('🗑️','Quitar seccion','Se quitara la seccion "'+label+'" del catalogo.','Si, quitar',function(){
+    secciones.splice(i,1);
+    saveConfigItem('secciones', JSON.stringify(secciones));
+    buildSeccionFilter();
+    renderMantenimiento();
+  });
 }
 function addMarca() {
   var m = document.getElementById('newMarca').value.trim();
