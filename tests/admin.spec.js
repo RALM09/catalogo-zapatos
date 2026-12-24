@@ -128,6 +128,25 @@ test('vender a costo no sale si no hay costo ni al editar una venta', async ({ p
   await expect(page.locator('#vtCostoBtn')).toBeHidden();
 });
 
+test('editar una venta muestra su costo: el de la compra, el escrito a mano o sin registrar', async ({ page }) => {
+  await entrar(page, 'Mis productos');
+  for (const codigo of ['C1', 'D1']) {
+    await vender(page, codigo);
+    await expect(page.locator('#vtCostoInfo')).toBeHidden();
+    await page.locator('#vtClienteId').selectOption({ index: 1 });
+    await page.locator('#vtMontoTotal').fill('500');
+    await boton(page, '#ventaModal', 'Registrar venta').click();
+    await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  }
+  await page.locator('.tab', { hasText: 'Cobros' }).click();
+  for (const [codigo, texto] of [['C1', 'Costo: Q360.00'], ['D1', 'Costo: Q300.00'], ['EN-CERO', 'Costo: sin registrar']]) {
+    await editarVenta(page, codigo);
+    await expect(page.locator('#vtCostoInfo')).toBeVisible();
+    await expect(page.locator('#vtCostoInfo')).toHaveText(texto);
+    await boton(page, '#ventaModal', 'Cancelar').click();
+  }
+});
+
 async function venderYAbrirEliminar(page, codigo) {
   await entrar(page, 'Mis productos');
   await vender(page, codigo);

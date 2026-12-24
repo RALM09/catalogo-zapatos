@@ -665,6 +665,7 @@
           <input type="number" class="form-control" id="vtAbonoInicial" step="0.01" value="0" oninput="updateVentaCalc()">
         </div>
       </div>
+      <div id="vtCostoInfo" style="display:none;background:#fff3e0;color:#e65100;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.85rem;font-weight:700"></div>
       <button type="button" class="vt-costo-btn" id="vtCostoBtn" style="display:none" onclick="toggleVentaACosto()"></button>
       <div style="background:#e8f5e9;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.85rem" id="ventaCalcInfo"></div>
       <div class="form-group">
@@ -4533,6 +4534,17 @@ function onVendedoraSelect() {
   updateVentaCalc();
 }
 
+// Costo de una venta ya registrada: el de su compra o, si no tiene, el escrito a mano en el producto (null = sin registrar)
+async function costoDeVenta(v) {
+  if (v.factura_producto_id) {
+    var res = await db.from('factura_productos').select('costo_quetzales').eq('id',v.factura_producto_id).limit(1);
+    if (res.error) throw res.error;
+    if (res.data.length && res.data[0].costo_quetzales != null) return parseFloat(res.data[0].costo_quetzales);
+  }
+  var p = v.producto_copia || allProducts.find(function(x){return x.id===v.producto_id;});
+  return p && p.costo_directo != null ? parseFloat(p.costo_directo) : null;
+}
+
 async function openVentaModal(productId) {
   var p = allProducts.find(function(x){return x.id===productId;});
   if (!p) { showToast('Producto no encontrado','error'); return; }
@@ -4563,6 +4575,7 @@ async function openVentaModal(productId) {
   else setComisionSugerida(comisionPorSeccion(p.seccion), 'segun tu configuracion');
   vtCosto = p.costo_directo != null ? parseFloat(p.costo_directo) : null;
   vtACosto = null;
+  document.getElementById('vtCostoInfo').style.display = 'none'; // al registrar, el costo ya sale en el boton
   document.getElementById('ventaModalTitle').textContent = 'Registrar venta';
   document.getElementById('ventaSaveBtn').textContent = 'Registrar venta';
 
@@ -4799,6 +4812,13 @@ async function editVenta(id) {
     '<div style="font-size:0.78rem;color:#888">'+(v.seccion||'')+' &bull; Cod: '+(v.codigo||'-')+'</div></div>';
 
   vtCosto = null; vtACosto = null; pintarBotonCosto(); // la ganancia no se cambia al editar
+  var costoTxt;
+  try {
+    var costo = await costoDeVenta(v);
+    costoTxt = costo==null ? 'sin registrar' : 'Q'+costo.toFixed(2);
+  } catch(e) { console.error('Error leyendo el costo de la venta:', e); costoTxt = 'no se pudo leer'; }
+  document.getElementById('vtCostoInfo').textContent = 'Costo: '+costoTxt;
+  document.getElementById('vtCostoInfo').style.display = 'block';
   document.getElementById('ventaModalTitle').textContent = 'Editar venta';
   document.getElementById('ventaSaveBtn').textContent = 'Guardar cambios';
   onVendedoraSelect();
