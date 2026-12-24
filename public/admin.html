@@ -207,6 +207,12 @@
   .confirm-msg { font-size:0.88rem; color:#666; line-height:1.5; margin-bottom:22px; }
   .confirm-actions { display:flex; gap:10px; justify-content:center; }
   .confirm-cancel { padding:11px 24px; border-radius:50px; border:2px solid #e0d5f5; background:white; color:#666; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.9rem; cursor:pointer; }
+  .vt-costo-btn { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; min-height:46px; padding:10px 14px; margin-bottom:14px; border:2px solid #e65100; border-radius:12px; background:white; color:#e65100; font-family:'Nunito',sans-serif; font-weight:900; font-size:0.92rem; cursor:pointer; box-shadow:0 2px 6px rgba(230,81,0,0.18); transition:background 0.15s; }
+  .vt-costo-btn:hover { background:#fff3e0; }
+  .vt-costo-btn:active { transform:scale(0.98); }
+  .vt-costo-btn i { font-size:1.2rem; }
+  .vt-costo-btn.activo { background:#e65100; color:white; }
+  .vt-costo-btn small { font-weight:700; font-size:0.78rem; text-decoration:underline; }
   .confirm-otra { margin-top:14px; padding:8px 12px; border:none; background:none; color:#b71c1c; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.85rem; text-decoration:underline; cursor:pointer; }
   .confirm-ok { padding:11px 24px; border-radius:50px; border:none; background:linear-gradient(135deg,#e53935,#b71c1c); color:white; font-family:'Nunito',sans-serif; font-weight:900; font-size:0.9rem; cursor:pointer; }
 
@@ -659,6 +665,7 @@
           <input type="number" class="form-control" id="vtAbonoInicial" step="0.01" value="0" oninput="updateVentaCalc()">
         </div>
       </div>
+      <button type="button" class="vt-costo-btn" id="vtCostoBtn" style="display:none" onclick="toggleVentaACosto()"></button>
       <div style="background:#e8f5e9;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.85rem" id="ventaCalcInfo"></div>
       <div class="form-group">
         <label>Notas (opcional)</label>
@@ -1275,6 +1282,7 @@ var SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
 var db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 var allProducts = [];
+var costosCompra = null; // producto_id -> costo de su compra mas reciente (null = no se pudieron leer)
 var pendingImages = [];
 var existingImgUrls = [];
 var editingId = null;
@@ -1419,6 +1427,7 @@ function switchTab(tab) {
   });
   var addBtn = document.getElementById('headerAddBtn');
   if (addBtn) addBtn.style.display = (tab === 'productos') ? 'inline-flex' : 'none';
+  if (tab === 'productos') cargarCostos().then(function(cambio){ if (cambio) filterProducts(); }); // pudo cambiar en Compras
   if (tab === 'compras') loadCompras();
   if (tab === 'cobros') loadCobros();
   if (tab === 'vendedores') loadVendedoresTab();
@@ -1445,6 +1454,23 @@ function goHome() {
 }
 
 // ---- LOAD ALL ----
+// Costo de cada producto segun Compras. Devuelve true si algo cambio
+async function cargarCostos() {
+  var res = await db.from('factura_productos').select('producto_id,costo_quetzales').order('created_at',{ascending:false});
+  var antes = JSON.stringify(costosCompra);
+  costosCompra = res.error ? null : {};
+  (res.data||[]).forEach(function(f){
+    if (f.producto_id && !(f.producto_id in costosCompra)) costosCompra[f.producto_id] = f.costo_quetzales;
+  });
+  return JSON.stringify(costosCompra) !== antes;
+}
+
+// El de su compra o, si no tiene, el escrito en el producto. null = no hay costo registrado
+function costoProducto(p) {
+  var c = costosCompra && costosCompra[p.id] != null ? costosCompra[p.id] : p.costo_directo;
+  return c == null ? null : parseFloat(c);
+}
+
 async function loadAll() {
   // Load config
   var cfgRes = await db.from('config').select('*');
@@ -1465,6 +1491,7 @@ async function loadAll() {
   if (!marcas.length) marcas = ['Puma','Adidas','Nike','New Balance'];
 
   // Load products
+  await cargarCostos();
   var prodRes = await db.from('productos').select('*').order('created_at',{ascending:false});
   if (!prodRes.error) { allProducts = prodRes.data; renderStats(); filterProducts(); }
   var ldr=document.getElementById('pageLoader');
@@ -1568,6 +1595,7 @@ function renderAdminCards(products) {
         (p.descripcion?'<div class="admin-card-codigo" style="color:#555;font-style:italic">'+p.descripcion+'</div>':'')+
         (p.precio?'<div class="admin-card-precio">'+p.precio+'</div>':'')+
         (p.precio_interno?'<div class="admin-card-codigo" style="color:#2e7d32;font-weight:700">Precio interno: Q'+p.precio_interno+'</div>':'')+
+        (costosCompra?'<div class="admin-card-codigo admin-card-costo" style="color:#e65100;font-weight:700">Costo: '+(costoProducto(p)==null?'sin registrar':'Q'+costoProducto(p).toFixed(2))+'</div>':'')+
         (p.propietario?'<div class="admin-card-codigo" style="color:#1565c0;font-weight:700"><i class="ti ti-tag" aria-hidden="true"></i> '+p.propietario+(p.ganancia_directa?' &bull; Ganancia Q'+p.ganancia_directa:'')+'</div>':'')+
         ((p.existencias&&p.existencias>1)?'<div class="admin-card-codigo" style="color:#1b5e20;font-weight:800;background:#e8f5e9;border-radius:6px;padding:2px 8px;display:inline-block;margin-top:2px"><i class="ti ti-stack-2" aria-hidden="true"></i> '+p.existencias+' existencias</div>':'')+
         (p.genero?'<div class="admin-card-codigo" style="color:#7b2ff7;font-weight:700">Para: '+p.genero+'</div>':'')+
@@ -4459,6 +4487,38 @@ function vendedorNombreSeleccionado() {
 // ── Comision de la vendedora: se define en cada venta ──────────────
 // Se precarga una sugerencia editable; sin vendedora no hay comision.
 var vtComisionSugerida = 0;
+var vtCosto = null;       // costo del producto que se esta vendiendo (null = no registrado, o editando)
+var vtACosto = null;      // null = venta normal; si no, {monto} que habia antes de "Vender a costo"
+
+function pintarBotonCosto() {
+  var btn = document.getElementById('vtCostoBtn');
+  btn.style.display = vtCosto>0 ? '' : 'none';
+  btn.classList.toggle('activo', !!vtACosto);
+  btn.setAttribute('aria-pressed', vtACosto ? 'true' : 'false');
+  btn.innerHTML = vtACosto
+    ? '<i class="ti ti-circle-check" aria-hidden="true"></i> Vendiendo a costo <small>Quitar</small>'
+    : '<i class="ti ti-tag" aria-hidden="true"></i> Vender a costo: Q'+(vtCosto||0).toFixed(2);
+}
+
+function toggleVentaACosto() {
+  var monto = document.getElementById('vtMontoTotal');
+  if (vtACosto) { monto.value = vtACosto.monto; vtACosto = null; }
+  else {
+    vtACosto = {monto: monto.value};
+    monto.value = vtCosto.toFixed(2);
+    document.getElementById('vtVendedorId').value = ''; // a costo no hay comision; se puede volver a elegir
+    document.getElementById('vtGananciaVendedor').value = '';
+  }
+  pintarBotonCosto();
+  onVendedoraSelect();
+}
+
+// A costo, la ganancia es lo que de verdad quede (0 si no se cambia el monto); si no, la de la compra
+function gananciaDeVenta() {
+  if (!vtACosto) return parseFloat(document.getElementById('vtGananciaMia').value)||0;
+  var comision = document.getElementById('vtVendedorId').value ? parseFloat(document.getElementById('vtGananciaVendedor').value)||0 : 0;
+  return Math.round(((parseFloat(document.getElementById('vtMontoTotal').value)||0) - vtCosto - comision)*100)/100;
+}
 
 function setComisionSugerida(monto, origen) {
   vtComisionSugerida = parseFloat(monto)||0;
@@ -4501,6 +4561,8 @@ async function openVentaModal(productId) {
   document.getElementById('vtGananciaVendedor').disabled = false;
   if (p.ganancia_vendedor != null) setComisionSugerida(p.ganancia_vendedor, 'segun el producto');
   else setComisionSugerida(comisionPorSeccion(p.seccion), 'segun tu configuracion');
+  vtCosto = p.costo_directo != null ? parseFloat(p.costo_directo) : null;
+  vtACosto = null;
   document.getElementById('ventaModalTitle').textContent = 'Registrar venta';
   document.getElementById('ventaSaveBtn').textContent = 'Registrar venta';
 
@@ -4519,6 +4581,7 @@ async function openVentaModal(productId) {
       document.getElementById('vtFacturaProductoId').value = f.id;
       document.getElementById('vtPropietario').value = f.factura ? (f.factura.propietario||'') : '';
       document.getElementById('vtGananciaMia').value = f.ganancia_mia || 0;
+      if (f.costo_quetzales != null) vtCosto = parseFloat(f.costo_quetzales);
       var comisionCompra = parseFloat(f.precio_vendedor||0) - parseFloat(f.precio_venta||0);
       if (comisionCompra > 0) setComisionSugerida(comisionCompra, 'segun la compra');
       if (!document.getElementById('vtMontoTotal').value) document.getElementById('vtMontoTotal').value = f.precio_venta || '';
@@ -4531,6 +4594,7 @@ async function openVentaModal(productId) {
       }
     }
   } catch(e) { console.error('Error buscando factura_producto:', e); }
+  pintarBotonCosto();
 
   onVendedoraSelect();
   document.getElementById('ventaModal').classList.add('open');
@@ -4551,6 +4615,7 @@ function updateVentaCalc() {
   var propText = propietario ? ' &bull; Ganancia para: <strong>'+propietario+'</strong>' : '';
   var comision = parseFloat(document.getElementById('vtGananciaVendedor').value)||0;
   var comText = document.getElementById('vtVendedorId').value ? ' &bull; Comision: <strong>Q'+comision.toFixed(2)+'</strong>' : '';
+  if (vtACosto) propText = ' &bull; Venta a costo, ganancia: <strong>Q'+gananciaDeVenta().toFixed(2)+'</strong>';
   document.getElementById('ventaCalcInfo').innerHTML = 'Saldo pendiente: <strong>Q'+saldo.toFixed(2)+'</strong>'+comText+propText;
 }
 
@@ -4641,7 +4706,7 @@ async function saveVenta() {
         vendedora: vendedorNombreSeleccionado(),
         propietario: document.getElementById('vtPropietario').value || null,
         monto_total: monto,
-        ganancia_mia: parseFloat(document.getElementById('vtGananciaMia').value)||0,
+        ganancia_mia: gananciaDeVenta(),
         ganancia_vendedor: comision,
         fecha_venta: document.getElementById('vtFecha').value,
         notas: document.getElementById('vtNotas').value.trim(),
@@ -4733,6 +4798,7 @@ async function editVenta(id) {
     '<div><div style="font-weight:900;font-size:0.88rem;color:#2d1b4e">'+(v.descripcion||'')+'</div>'+
     '<div style="font-size:0.78rem;color:#888">'+(v.seccion||'')+' &bull; Cod: '+(v.codigo||'-')+'</div></div>';
 
+  vtCosto = null; vtACosto = null; pintarBotonCosto(); // la ganancia no se cambia al editar
   document.getElementById('ventaModalTitle').textContent = 'Editar venta';
   document.getElementById('ventaSaveBtn').textContent = 'Guardar cambios';
   onVendedoraSelect();

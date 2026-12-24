@@ -163,7 +163,7 @@ CREATE TABLE public.abonos (
 -- Indices: solo los de PRIMARY KEY y vendedores.usuario. Sin triggers.
 
 
--- ─── VISTA (sin uso en el codigo; la reemplazo get_vendedor_productos) ────
+-- ─── VISTA (sin uso en el codigo; la reemplazo productos_vendedor) ────
 
 CREATE VIEW public.vendedor_productos WITH (security_invoker = on) AS
   SELECT id, codigo, marca, talla, seccion, genero, imagenes, disponible, pendiente_llegada,
@@ -188,36 +188,11 @@ $function$;
 
 -- (actualizar_pin_vendedor: ver el script 08, al final)
 
-CREATE FUNCTION public.validar_vendedor(p_usuario text, p_pin text)
-RETURNS TABLE(id uuid, nombre text) LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'extensions'
-AS $function$
-  SELECT id, nombre
-  FROM vendedores
-  WHERE usuario = p_usuario
-    AND pin_hash = extensions.crypt(p_pin, pin_hash)
-    AND activo = true;
-$function$;
-
--- precio_venta = precio_interno del producto o, si no tiene, el precio_vendedor de su ultima compra
-CREATE FUNCTION public.get_vendedor_productos()
-RETURNS TABLE(id uuid, codigo text, marca text, descripcion text, talla text, seccion text, genero text,
-              imagenes text[], disponible boolean, pendiente_llegada boolean, precio_venta numeric)
-LANGUAGE sql SECURITY DEFINER SET search_path TO 'public'
-AS $function$
-  SELECT p.id, p.codigo, p.marca, p.descripcion, p.talla, p.seccion, p.genero, p.imagenes,
-         p.disponible, p.pendiente_llegada,
-         COALESCE(p.precio_interno,
-                  (SELECT fp.precio_vendedor FROM factura_productos fp
-                   WHERE fp.producto_id = p.id ORDER BY fp.created_at DESC LIMIT 1)) AS precio_venta
-  FROM productos p
-  ORDER BY p.codigo;
-$function$;
+-- (entrar_vendedor y productos_vendedor: ver el script 08, al final)
 
 -- Postgres da EXECUTE a todos por defecto: se quita en las dos que son solo del admin
 REVOKE EXECUTE ON FUNCTION public.crear_vendedor(text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.crear_vendedor(text, text, text, text)  TO authenticated;
-GRANT EXECUTE ON FUNCTION public.validar_vendedor(text, text)            TO anon;
-GRANT EXECUTE ON FUNCTION public.get_vendedor_productos()                TO anon;
 
 
 -- ─── RLS Y POLITICAS ──────────────────────────────────────────────────────
@@ -562,7 +537,7 @@ BEGIN
 END;
 $function$;
 
--- Lo mismo que get_vendedor_productos, pero solo con una sesion vigente de una vendedora activa
+-- Solo con una sesion vigente de una vendedora activa
 CREATE OR REPLACE FUNCTION public.productos_vendedor(p_token text)
 RETURNS TABLE(id uuid, codigo text, marca text, descripcion text, talla text, seccion text, genero text,
               imagenes text[], disponible boolean, pendiente_llegada boolean, precio_venta numeric)

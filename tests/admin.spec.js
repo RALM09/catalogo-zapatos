@@ -71,6 +71,63 @@ test('producto de Compras sugiere su comision y la ultima unidad sale del catalo
   expect(db.t.productos.some(p => p.codigo === 'C1')).toBe(false);
 });
 
+test('costo en la tarjeta: el de la compra, el escrito a mano o sin registrar', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  const costo = codigo => tarjeta(page, codigo).locator('.admin-card-costo');
+  await expect(costo('C1')).toHaveText('Costo: Q360.00');
+  await expect(costo('D1')).toHaveText('Costo: Q300.00');
+  await expect(costo('P1')).toHaveText('Costo: sin registrar');
+  db.t.factura_productos[0].costo_quetzales = 345.5; // se corrigio en Compras: al volver sale el nuevo
+  await page.locator('.tab', { hasText: 'Cobros' }).click();
+  await page.locator('.tab', { hasText: 'Productos' }).click();
+  await expect(costo('C1')).toHaveText('Costo: Q345.50');
+});
+
+test('vender a costo: pone el costo como monto, sin comision y con ganancia 0', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'C1');
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await page.locator('#vtMontoTotal').fill('500');
+  await page.locator('#vtVendedorId').selectOption({ label: 'Ana' });
+  await page.locator('#vtCostoBtn').click();
+  await expect(page.locator('#vtMontoTotal')).toHaveValue('360.00');
+  await expect(page.locator('#vtVendedorId')).toHaveValue('');
+  await page.locator('#vtCostoBtn').click(); // se arrepiente: vuelve lo que habia
+  await expect(page.locator('#vtMontoTotal')).toHaveValue('500');
+  await page.locator('#vtCostoBtn').click();
+  await expect(page.locator('#ventaCalcInfo')).toContainText('ganancia: Q0.00');
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ monto_total: 360, ganancia_mia: 0, ganancia_vendedor: 0, vendedora: '' });
+});
+
+test('vender a costo: redondear el monto deja solo esa diferencia de ganancia, y la siguiente venta es normal', async ({ page, db }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'D1');
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await page.locator('#vtCostoBtn').click();
+  await page.locator('#vtMontoTotal').fill('305');
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ monto_total: 305, ganancia_mia: 5 });
+  await vender(page, 'D1');
+  await expect(page.locator('#vtMontoTotal')).toHaveValue('400');
+  await page.locator('#vtClienteId').selectOption({ index: 1 });
+  await boton(page, '#ventaModal', 'Registrar venta').click();
+  await expect(page.locator('#ventaModal')).not.toHaveClass(/open/);
+  expect(db.ultima('ventas', 'POST')).toMatchObject({ monto_total: 400, ganancia_mia: 100 });
+});
+
+test('vender a costo no sale si no hay costo ni al editar una venta', async ({ page }) => {
+  await entrar(page, 'Mis productos');
+  await vender(page, 'P1');
+  await expect(page.locator('#vtCostoBtn')).toBeHidden();
+  await boton(page, '#ventaModal', 'Cancelar').click();
+  await page.locator('.tab', { hasText: 'Cobros' }).click();
+  await editarVenta(page, 'EN-CERO');
+  await expect(page.locator('#vtCostoBtn')).toBeHidden();
+});
+
 async function venderYAbrirEliminar(page, codigo) {
   await entrar(page, 'Mis productos');
   await vender(page, codigo);

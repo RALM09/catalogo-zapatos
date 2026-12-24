@@ -54,7 +54,7 @@ sql/aplicados/           Historial de scripts ya ejecutados en producción
   06_recuperar_guess_woman.sql       Regresó al catálogo el 32051LF (datos; aplicado y verificado el 2026-12-22)
   07_eliminar_venta_regresa_producto.sql  ventas.producto_copia y RPC eliminar_venta (aplicado y verificado el 2026-12-22)
   08_secciones_y_acceso_vendedoras.sql  Secciones libres, sesión e intentos de PIN (aplicado y verificado el 2026-12-23)
-  (pendiente) 09_cerrar_acceso_viejo_vendedoras.sql: DESPUÉS de publicar la página que usa entrar_vendedor
+  09_cerrar_acceso_viejo_vendedoras.sql  Eliminó validar_vendedor y get_vendedor_productos (aplicado y verificado el 2026-12-23)
 sql/antiguos/            Scripts de la primera versión, DESACTUALIZADOS (no ejecutar)
 sql/LEEME.md             Guía de la carpeta para el usuario
 tests/admin.spec.js      Pruebas del admin (login, ventas, comisiones, fotos, compras, vendedoras, config)
@@ -131,7 +131,7 @@ Columnas que el código lee/escribe:
 - **clientes**: `id`, `nombre`, `telefono`.
 - **vendedores**: `id`, `nombre`, `telefono`, `usuario` (único, en minúsculas), `activo`, `created_at`. `pin_hash` (bcrypt); el PIN solo se maneja vía RPC.
 - **sesiones_vendedor** (script 08): `token_hash`, `vendedor_id`, `expira`. Nadie la lee directo, solo las RPC. `vendedores` también tiene `intentos_fallidos` y `bloqueado_hasta`.
-- **RPC**: `entrar_vendedor(p_usuario, p_pin)`, `productos_vendedor(p_token)` (las viejas `validar_vendedor` y `get_vendedor_productos` se eliminan con el script 09), `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`, `guardar_caja_importada(p_importacion, p_datos)`, `eliminar_venta(p_venta, p_regresar)`.
+- **RPC**: `entrar_vendedor(p_usuario, p_pin)`, `productos_vendedor(p_token)`, `crear_vendedor(p_nombre, p_telefono, p_usuario, p_pin)`, `actualizar_pin_vendedor(p_id, p_pin)`, `guardar_caja_importada(p_importacion, p_datos)`, `eliminar_venta(p_venta, p_regresar)`.
 - **Storage**: bucket público `imagenes-productos`. Nombres `<Date.now()>_<i>.jpg` (o `<Date.now()>_cp_<i>.jpg` desde Compras). Para borrar se usa el último segmento de la URL pública.
 - **Seguridad** (el frontend solo usa la anon key; RLS filtra filas, GRANT por columna filtra columnas):
   - `authenticated` → acceso total a todo. Es decir, **cualquier cuenta registrada es admin**: el registro público debe estar cerrado (Supabase → Authentication → Sign In / Providers → "Allow new users to sign up" = OFF). Cerrado y verificado el 2026-12-19 (`/auth/v1/settings` → `disable_signup: true`); 1 solo usuario existente.
@@ -160,6 +160,8 @@ precio_vendedor = precio_venta + ganancia_vend
 - Producto sin compra (inventario antiguo): `propietario`, `costo_directo`, `ganancia_directa`. Calculadora rápida: `base = precio − comisión; costo = base / (1 + %); ganancia = base − costo`.
 - Propietario = Raul → se capturan a mano `ganancia_raul / ganancia_miriam / ganancia_vendedor`. **`ganancia_raul` y `ganancia_miriam` se guardan pero Ventas, Cobros y Comisiones todavía no los usan** (usan `ganancia_mia`); `productos.ganancia_vendedor` solo sirve como sugerencia de comisión al vender.
 - **Registrar venta** (botón "Vendido"): crea `ventas` (+ abono inicial opcional). Costo/ganancia salen de la `factura_productos` más reciente del producto, o de los campos directos del producto. Luego `existencias − 1`; **si quedaba 1, se elimina el producto del catálogo**.
+- **Costo de un producto** (2026-12-23, solo en el admin): `costoProducto(p)` = el de su compra más reciente (`costosCompra`, que llena `cargarCostos()`) o `costo_directo`. Sale en la tarjeta de Mis productos.
+- **Vender a costo** (botón `#vtCostoBtn` al registrar, no al editar): pone el costo como monto, quita la vendedora y guarda `ganancia_mia = monto − costo − comisión` (0 si no se cambia el monto) en vez de la teórica (`gananciaDeVenta()`).
 - **La comisión se define en cada venta** (decisión del usuario, 2026-12-19), no en el producto. Al elegir vendedora aparece el campo con una sugerencia editable: `precio_vendedor − precio_venta` de la compra si es > 0; si no, `productos.ganancia_vendedor`; si no, el monto fijo por sección (`comisionPorSeccion()`). Sin vendedora = 0. Cambiarla no recalcula `ganancia_mia`.
 - **Eliminar venta** (2026-12-22): pregunta si el producto regresa al catálogo. Todo lo hace la RPC `eliminar_venta(p_venta, p_regresar)` en una transacción: si el producto existe suma 1 a existencias; si ya se borró, lo crea igual y con el mismo id desde `ventas.producto_copia` (copia que guarda `saveVenta`) y lo vuelve a ligar a su compra. Las ventas anteriores no tienen copia: regresa oculto (borrador) para revisarlo.
 - **Estado de venta**: `pagado` si saldo ≤ 0.009; `parcial` si tiene abonos; si no `pendiente`. Usar siempre `ventaSaldo / ventaAbonado / ventaEstado` y la tolerancia 0.009.
